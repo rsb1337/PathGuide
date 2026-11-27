@@ -2,7 +2,7 @@
   Best Route  -  "Which way is the best path?"  -  "Right direction!"
   Travel planner for WoW Forever (Alliance): pick a destination and the addon
   finds the fastest mix of walking, flying, boats and the Deeprun Tram,
-  using only the flight points YOU have unlocked. An arrow shows the way.
+  using only the flight points YOU have unlocked.
 ]]
 
 local ADDON_NAME = ...
@@ -17,8 +17,8 @@ local PREFIX = "|cff33ccffBest Route|r: "
 local function say(msg) print(PREFIX .. msg) end
 
 local DEFAULTS = {
-    scale = 1, locked = false, arrive = 25, hidden = false,
-    point = "CENTER", relPoint = "CENTER", x = 0, y = 180, mmAngle = 225,
+    locked = false, hidden = false,
+    point = "CENTER", relPoint = "CENTER", x = 0, y = 120, mmAngle = 225,
     walk = 7, -- yards per second you move on foot (7 = no mount, 11 = 60% mount)
     chars = {},
 }
@@ -87,6 +87,44 @@ local NODE_LIST = {
 
 local NODES = {}
 for _, n in ipairs(NODE_LIST) do NODES[n.id] = n end
+
+
+-- Display names: zone / city (what players know), village kept as a hint.
+local LABEL = {
+    sw = "Stormwind", swh = "Stormwind Harbor", swt = "Deeprun Tram", ["if"] = "Ironforge", ift = "Deeprun Tram",
+    mh = "Wetlands", ss = "Hillsbrad Foothills", ap = "The Hinterlands", th = "Loch Modan", dk = "Duskwood",
+    sh = "Westfall", lk = "Redridge Mountains", cw = "Western Plaguelands", lh = "Eastern Plaguelands",
+    rp = "Arathi Highlands", mv = "Burning Steppes", tp = "Searing Gorge", bb = "Stranglethorn Vale",
+    ng = "Blasted Lands", fk = "Riverglades",
+    ab = "Darkshore", ru = "Teldrassil", as = "Ashenvale", st = "Stonetalon Mountains", nj = "Desolace",
+    fm = "Feralas", ta = "Thousand Needles", tm = "Dustwallow Marsh", gz = "Tanaris", mr = "Un'Goro Crater",
+    ch = "Silithus", tg = "Felwood", tl = "Azshara", mg = "Moonglade", nh = "Moonglade", ev = "Winterspring",
+    rt = "The Barrens", tf = "Mount Hyjal", se = "Mount Hyjal",
+}
+for id, n in pairs(NODES) do n.label = LABEL[id] or n.name end
+
+-- Destination groups: one entry per zone (a zone with 2 flight points is one entry).
+local DEST = {}
+do
+    local byLabel = {}
+    for _, n in ipairs(NODE_LIST) do
+        if n.fp then
+            local g = byLabel[n.label]
+            if not g then
+                g = { label = n.label, nodes = {}, cont = n.cont, zone = n.zone, villages = {} }
+                byLabel[n.label] = g
+                tinsert(DEST, g)
+            end
+            tinsert(g.nodes, n)
+            if n.name ~= n.label then tinsert(g.villages, n.name) end
+        end
+    end
+    for _, g in ipairs(DEST) do g.village = table.concat(g.villages, " / ") end
+    table.sort(DEST, function(a, b)
+        if a.cont ~= b.cont then return a.cont < b.cont end
+        return a.label < b.label
+    end)
+end
 
 -- Direct flight connections (from the WoW Forever flight master tables).
 local FLIGHT_SRC = {
@@ -267,7 +305,10 @@ local function ScanTaxi(silent)
             if id and not charDB.known[id] then
                 charDB.known[id] = true
                 added = added + 1
-                if not silent then say("Learned flight point: " .. NODES[id].name) end
+                if not silent then
+                    local nd = NODES[id]
+                    say("Learned flight point: " .. nd.label .. (nd.name ~= nd.label and (" (" .. nd.name .. ")") or ""))
+                end
             end
         end
     end
@@ -383,131 +424,130 @@ local function AllKnown()
     return k
 end
 
-local function StepText(s)
-    local a = s.a ~= "@" and NODES[s.a].name or "here"
-    local b = NODES[s.b].name
-    if s.kind == "walk" then return "Walk to " .. b
-    elseif s.kind == "fly" then return "Fly: " .. a .. " -> " .. b
-    elseif s.kind == "boat" then return (s.label or "Boat") .. ": " .. a .. " -> " .. b
-    else return "Deeprun Tram: " .. a:gsub("Deeprun Tram %((.-)%)", "%1") .. " -> " .. b:gsub("Deeprun Tram %((.-)%)", "%1") end
+
+------------------------------------------------------------------------
+-- Route model
+------------------------------------------------------------------------
+
+local RefreshUI -- defined below
+
+local function Lbl(id) return NODES[id].label end
+
+local function Place(id)
+    local n = NODES[id]
+    if n.fp and n.name ~= n.label then return n.label .. " (" .. n.name .. ")" end
+    return n.label
 end
 
-local route -- active route (runtime copy of db.route)
+local KIND_TAG = { walk = "WALK", fly = "FLY", boat = "BOAT", tram = "TRAM" }
 
-local function Replan(destId, quiet)
+local function StepText(s)
+    if s.kind == "walk" then return "Walk to " .. Place(s.b)
+    elseif s.kind == "fly" then return "Fly: " .. Lbl(s.a) .. " > " .. Lbl(s.b)
+    elseif s.kind == "boat" then return "Boat: " .. Lbl(s.a) .. " > " .. Lbl(s.b)
+    else
+        local from, to = "Stormwind", "Ironforge"
+        if s.a == "ift" then from, to = "Ironforge", "Stormwind" end
+        return "Deeprun Tram: " .. from .. " > " .. to
+    end
+end
+
+-- Sub line (grey): connections the flight makes on the way, with times.
+local function StepSub(s)
+    if s.kind == "fly" and s.legs and #s.legs > 1 then
+        local via, times = {}, {}
+        for i, leg in ipairs(s.legs) do
+            if i > 1 then tinsert(via, Lbl(leg.from)) end
+            tinsert(times, FmtTime(leg.t))
+        end
+        return "via " .. table.concat(via, ", ") .. "  (" .. table.concat(times, " + ") .. ")"
+    end
+    return nil
+end
+
+-- A flight is ONE step even if the gryphon connects on the way: merge fly legs.
+local function MergeFlights(steps)
+    local out = {}
+    for _, s in ipairs(steps) do
+        local last = out[#out]
+        if s.kind == "fly" and last and last.kind == "fly" then
+            last.b = s.b
+            last.t = last.t + s.t
+            tinsert(last.legs, { from = s.a, to = s.b, t = s.t })
+        else
+            if s.kind == "fly" then s.legs = { { from = s.a, to = s.b, t = s.t } } end
+            tinsert(out, s)
+        end
+    end
+    return out
+end
+
+local route -- active route
+
+local function PlanBest(group, known, startW)
+    local bestSteps, bestTotal
+    for _, n in ipairs(group.nodes) do
+        local steps, total = Plan(n.id, known, startW)
+        if steps and (not bestTotal or total < bestTotal) then bestSteps, bestTotal = steps, total end
+    end
+    return bestSteps, bestTotal
+end
+
+local function Replan(group, quiet)
     local inst, px, py = PlayerWorld()
     if not inst then say("Can't read your position here (maybe inside an instance).") return end
-    local steps, total = Plan(destId, charDB.known, { inst = inst, x = px, y = py })
+    local startW = { inst = inst, x = px, y = py }
+    local steps, total = PlanBest(group, charDB.known, startW)
     if not steps then
-        say("No route found to " .. NODES[destId].name .. ".")
+        say("No route found to " .. group.label .. ".")
         return
     end
 
-    -- tip: what unlocking more flight points would save
     local tip
-    local ideal, idealTotal = Plan(destId, AllKnown(), { inst = inst, x = px, y = py })
+    local ideal, idealTotal = PlanBest(group, AllKnown(), startW)
     if ideal and idealTotal < total - 30 then
         local missing, seen = {}, {}
         for _, s in ipairs(ideal) do
             if s.kind == "fly" then
                 for _, id in ipairs({ s.a, s.b }) do
                     if id ~= "@" and not charDB.known[id] and not seen[id] then
-                        seen[id] = true; tinsert(missing, NODES[id].name)
+                        seen[id] = true; tinsert(missing, Place(id))
                     end
                 end
             end
         end
         if #missing > 0 then
-            tip = string.format("Unlock %s to cut the trip to ~%s.", table.concat(missing, ", "), FmtTime(idealTotal))
+            tip = string.format("Unlock %s to cut this trip to ~%s.", table.concat(missing, ", "), FmtTime(idealTotal))
         end
     end
 
-    -- drop zero-length first walk
     if steps[1] and steps[1].kind == "walk" and steps[1].t < 3 and #steps > 1 then tremove(steps, 1) end
+    steps = MergeFlights(steps)
 
-    route = { dest = destId, steps = steps, cur = 1, total = total, tip = tip }
-    db.route = { dest = destId }
+    route = { group = group, steps = steps, cur = 1, total = total, tip = tip }
+    db.route = { dest = group.label }
     if not quiet then
-        say(string.format("Route to %s: ~%s, %d step(s).", NODES[destId].name, FmtTime(total), #steps))
+        say(string.format("Route to %s: ~%s, %d step(s).", group.label, FmtTime(total), #steps))
     end
-    BR:Refresh()
-end
-
-function BR:Go(destId) Replan(destId) end
-
-function BR:Stop()
-    route = nil
-    db.route = nil
-    say("Route cleared.")
-    self:Refresh()
+    if RefreshUI then RefreshUI() end
 end
 
 local function Advance()
     if not route then return end
     route.cur = route.cur + 1
     if route.cur > #route.steps then
-        say("You have arrived at " .. NODES[route.dest].name .. "!")
+        say("You have arrived at " .. route.group.label .. "!")
         route = nil
         db.route = nil
     end
+    if RefreshUI then RefreshUI() end
 end
 
-------------------------------------------------------------------------
--- Arrow frame
-------------------------------------------------------------------------
-
-local RefreshMenu
-
-local frame = CreateFrame("Frame", "BestRouteFrame", UIParent)
-frame:SetSize(190, 110)
-frame:SetFrameStrata("MEDIUM")
-frame:SetMovable(true)
-frame:SetClampedToScreen(true)
-frame:EnableMouse(true)
-frame:RegisterForDrag("LeftButton")
-frame:Hide()
-
-local arrow = frame:CreateTexture(nil, "ARTWORK")
-arrow:SetSize(56, 56)
-arrow:SetPoint("TOP", frame, "TOP", 0, 0)
-arrow:SetTexture("Interface\\AddOns\\BestRoute\\arrow")
-
-local nameText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-nameText:SetPoint("TOP", arrow, "BOTTOM", 0, -2)
-nameText:SetWidth(190)
-
-local distText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-distText:SetPoint("TOP", nameText, "BOTTOM", 0, -2)
-
-local infoText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-infoText:SetPoint("TOP", distText, "BOTTOM", 0, -2)
-
-frame:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
-frame:SetScript("OnDragStop", function(self)
-    self:StopMovingOrSizing()
-    local p, _, rp, x, y = self:GetPoint()
-    db.point, db.relPoint, db.x, db.y = p, rp, x, y
-end)
-frame:SetScript("OnMouseUp", function(_, button)
-    if button == "RightButton" then
-        if IsShiftKeyDown() then BR:Stop() else Advance(); BR:Refresh() end
-    end
-end)
-frame:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:AddLine("Best Route", 0.2, 0.8, 1)
-    GameTooltip:AddLine("Drag: move", 1, 1, 1)
-    GameTooltip:AddLine("Right-click: skip this step", 1, 1, 1)
-    GameTooltip:AddLine("Shift+Right-click: cancel the route", 1, 1, 1)
-    GameTooltip:Show()
-end)
-frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
-local function SetArrowColor(rel)
-    local a = abs(((rel + pi) % (2 * pi)) - pi)
-    if a < 0.35 then arrow:SetVertexColor(0.2, 1, 0.2)
-    elseif a < 1.1 then arrow:SetVertexColor(1, 0.9, 0.2)
-    else arrow:SetVertexColor(1, 0.4, 0.2) end
+function BR:Stop()
+    route = nil
+    db.route = nil
+    say("Route cleared.")
+    if RefreshUI then RefreshUI() end
 end
 
 local function RemainingTime()
@@ -517,316 +557,540 @@ local function RemainingTime()
     return t
 end
 
+-- Progress: a step is done when you reach its end (or a flight lands).
 local wasTaxi = false
-local function UpdateArrow()
-    if not route or db.hidden then frame:Hide() return end
+local function CheckProgress()
+    if not route then return end
     local st = route.steps[route.cur]
-    if not st then frame:Hide() return end
-    frame:Show()
-
-    nameText:SetText(StepText(st))
-    infoText:SetText(string.format("Step %d of %d  -  ~%s left  -  to %s",
-        route.cur, #route.steps, FmtTime(RemainingTime()), NODES[route.dest].name))
+    if not st then return end
 
     local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
-    if onTaxi then
-        wasTaxi = true
-        arrow:SetVertexColor(0.5, 0.7, 1)
-        distText:SetText("In flight - sit back!")
-        return
-    elseif wasTaxi then
+    if onTaxi then wasTaxi = true return end
+    if wasTaxi then
         wasTaxi = false
-        if st.kind == "fly" then Advance(); return UpdateArrow() end
+        if st.kind == "fly" then return Advance() end
     end
 
-    local inst, px, py, mapID = PlayerWorld()
-    if not inst then
-        distText:SetText("...")
-        return
-    end
+    local inst, px, py = PlayerWorld()
+    if not inst then return end
+    local bn = NODES[st.b]
+    local bw = NodeWorld(bn)
+    if not (bw and bw.inst == inst) then return end
+    local radius
+    if st.kind == "walk" then radius = bn.dock and 120 or 50
+    elseif st.kind == "fly" then radius = 60
+    elseif st.kind == "boat" then radius = 150
+    else radius = 100 end
+    if Dist(px, py, bw.x, bw.y) <= radius then Advance() end
+end
 
-    -- transport / flight step complete when we reach its destination
-    if st.kind ~= "walk" then
-        local bw = NodeWorld(NODES[st.b])
-        local radius = (st.kind == "fly") and 60 or 150
-        if bw and bw.inst == inst and Dist(px, py, bw.x, bw.y) <= radius then
-            Advance(); return UpdateArrow()
+------------------------------------------------------------------------
+-- Watchdog-style UI kit (same palette / flat borders / chips)
+------------------------------------------------------------------------
+
+local BT = BackdropTemplateMixin and "BackdropTemplate" or nil
+local FONT = STANDARD_TEXT_FONT
+local ICON = "Interface\\AddOns\\BestRoute\\icon"
+
+local C = {
+    bg     = { 0.043, 0.055, 0.075 },
+    card   = { 0.082, 0.102, 0.137 },
+    tile   = { 0.118, 0.141, 0.188 },
+    border = { 0.176, 0.208, 0.271 },
+    text   = { 0.953, 0.957, 0.965 },
+    dim    = { 0.612, 0.639, 0.686 },
+    mute   = { 0.420, 0.447, 0.502 },
+    green  = { 0.063, 0.725, 0.506 },
+    red    = { 0.937, 0.267, 0.267 },
+    gold   = { 0.984, 0.749, 0.141 },
+    purple = { 0.486, 0.227, 0.929 },
+    blue   = { 0.400, 0.600, 1.000 },
+}
+local KIND_COLOR = { walk = C.green, fly = C.blue, boat = C.gold, tram = C.purple }
+
+local function PixelSize(f)
+    local h
+    if GetPhysicalScreenSize then h = select(2, GetPhysicalScreenSize()) end
+    local es = f.GetEffectiveScale and f:GetEffectiveScale()
+    if type(h) ~= "number" or h < 100 or type(es) ~= "number" or es <= 0 then return 1 end
+    return (768 / h) / es
+end
+
+local function Flat(f, bg, border, alpha)
+    f:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8",
+        edgeSize = PixelSize(f),
+    })
+    f:SetBackdropColor(bg[1], bg[2], bg[3], alpha or 1)
+    local b = border or bg
+    f:SetBackdropBorderColor(b[1], b[2], b[3], 1)
+end
+
+local function FS(parent, size, color, justify)
+    local fs = parent:CreateFontString(nil, "OVERLAY")
+    fs:SetFont(FONT, size, "")
+    fs:SetTextColor(color[1], color[2], color[3])
+    fs:SetJustifyH(justify or "LEFT")
+    return fs
+end
+
+local function MakeChip(parent, text, width)
+    local b = CreateFrame("Button", nil, parent, BT)
+    b:SetSize(width, 24)
+    Flat(b, C.card, C.border, 0.9)
+    b.text = FS(b, 12, C.dim, "CENTER")
+    b.text:SetPoint("CENTER", 0, 0)
+    b.text:SetText(text)
+    b.SetActive = function(self, on)
+        self.active = on
+        if on then
+            Flat(self, C.tile, C.red, 1)
+            self.text:SetTextColor(1, 1, 1)
+        else
+            Flat(self, C.card, C.card, 0.9)
+            self.text:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
         end
     end
-
-    local tgt = NODES[(st.kind == "walk") and st.b or st.a]
-    local tw = NodeWorld(tgt)
-    if not tw or tw.inst ~= inst then
-        arrow:SetVertexColor(0.6, 0.6, 0.6)
-        distText:SetText("Follow the instructions above")
-        return
-    end
-
-    local dx, dy = tw.x - px, tw.y - py
-    local dist = sqrt(dx * dx + dy * dy)
-
-    if st.kind == "walk" and dist <= db.arrive then
-        Advance(); return UpdateArrow()
-    end
-
-    if st.kind ~= "walk" and dist <= 45 then
-        arrow:SetVertexColor(1, 0.82, 0)
-        local what = (st.kind == "fly") and ("Talk to the flight master and fly to " .. NODES[st.b].name)
-            or (st.kind == "tram") and "Take the tram now" or "Board the boat now"
-        distText:SetText(what)
-        return
-    end
-
-    local ax = Axes(mapID)
-    if not ax then return end
-    local north = dx * ax.nx + dy * ax.ny
-    local west = dx * ax.wx + dy * ax.wy
-    local bearing = atan2(west, north)
-    local facing = GetPlayerFacing and GetPlayerFacing()
-    local rel = bearing - (facing or 0)
-    arrow:SetRotation(rel)
-    SetArrowColor(rel)
-
-    local speed = GetUnitSpeed("player")
-    if speed and speed > 0 then
-        distText:SetText(string.format("%d yd  (%s)", floor(dist + 0.5), FmtTime(dist / speed)))
-    else
-        distText:SetText(string.format("%d yd", floor(dist + 0.5)))
-    end
-end
-
-local elapsedAcc = 0
-frame:SetScript("OnUpdate", function(_, elapsed)
-    elapsedAcc = elapsedAcc + elapsed
-    if elapsedAcc < 0.03 then return end
-    elapsedAcc = 0
-    UpdateArrow()
-end)
-
-function BR:Refresh()
-    if not db then return end
-    UpdateArrow()
-    if RefreshMenu then RefreshMenu() end
-end
-
-local function ApplyFrameSettings()
-    frame:SetScale(db.scale)
-    frame:ClearAllPoints()
-    frame:SetPoint(db.point, UIParent, db.relPoint, db.x, db.y)
-end
-
-------------------------------------------------------------------------
--- Menu window
-------------------------------------------------------------------------
-
-local LIST_ROWS, LIST_H, STEP_LINES = 9, 20, 8
-local menu, lrows, srows = nil, {}, {}
-local listOffset = 0
-local filterText = ""
-
-local function MakeButton(parent, text, w, h)
-    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    b:SetSize(w, h or 22)
-    b:SetText(text)
+    b:SetScript("OnEnter", function(self)
+        if not self.active then self.text:SetTextColor(C.text[1], C.text[2], C.text[3]) end
+    end)
+    b:SetScript("OnLeave", function(self)
+        if not self.active then self.text:SetTextColor(C.dim[1], C.dim[2], C.dim[3]) end
+    end)
     return b
 end
 
-local function MakeCheck(parent, name, label, get, set)
-    local c = CreateFrame("CheckButton", name, parent, "UICheckButtonTemplate")
-    c:SetSize(24, 24)
-    local t = _G[name .. "Text"]
-    if t then t:SetText(label) end
-    c:SetScript("OnClick", function(self) set(self:GetChecked() and true or false) end)
-    c.sync = function() c:SetChecked(get()) end
-    return c
+local function MakeClose(parent, onClick)
+    local close = CreateFrame("Button", nil, parent)
+    close:SetSize(26, 26)
+    close.text = FS(close, 16, C.mute, "CENTER")
+    close.text:SetPoint("CENTER", 0, 1)
+    close.text:SetText("x")
+    close:SetScript("OnEnter", function(self) self.text:SetTextColor(C.red[1], C.red[2], C.red[3]) end)
+    close:SetScript("OnLeave", function(self) self.text:SetTextColor(C.mute[1], C.mute[2], C.mute[3]) end)
+    close:SetScript("OnClick", onClick)
+    return close
 end
 
+local function Hex(c)
+    return string.format("|cff%02x%02x%02x", floor(c[1] * 255 + 0.5), floor(c[2] * 255 + 0.5), floor(c[3] * 255 + 0.5))
+end
+
+------------------------------------------------------------------------
+-- Main window
+------------------------------------------------------------------------
+
+local FRAME_W, FRAME_H = 440, 640
+local PAD = 20
+local LIST_ROWS, ROW_H = 7, 28
+local STEP_ROWS, STEP_H = 6, 32
+
+local menu, lrows, srows = nil, {}, {}
+local listOffset, filterText = 0, ""
+
 local function Destinations()
-    local list, f = {}, filterText:lower()
-    for _, n in ipairs(NODE_LIST) do
-        if n.fp then
-            if f == "" or n.name:lower():find(f, 1, true) or n.zone:lower():find(f, 1, true) then
-                tinsert(list, n)
-            end
+    local f = filterText:lower()
+    local out = {}
+    for _, g in ipairs(DEST) do
+        if f == "" or g.label:lower():find(f, 1, true) or g.village:lower():find(f, 1, true) then
+            tinsert(out, g)
         end
     end
-    table.sort(list, function(a, b)
-        if a.cont ~= b.cont then return a.cont < b.cont end
-        return a.name < b.name
-    end)
-    return list
+    return out
+end
+
+local function GroupKnown(g)
+    for _, n in ipairs(g.nodes) do if charDB.known[n.id] then return true end end
+    return false
 end
 
 local function BuildMenu()
-    menu = CreateFrame("Frame", "BestRouteMenu", UIParent, "BackdropTemplate")
-    menu:SetSize(340, 520)
+    menu = CreateFrame("Frame", "BestRouteMenu", UIParent, BT)
+    menu:SetSize(FRAME_W, FRAME_H)
     menu:SetPoint("CENTER", UIParent, "CENTER", -260, 0)
-    menu:SetFrameStrata("DIALOG")
-    menu:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-    menu:SetBackdropColor(0.05, 0.07, 0.10, 0.96)
-    menu:SetBackdropBorderColor(0.2, 0.8, 1, 1)
-    menu:SetMovable(true)
+    Flat(menu, C.bg, C.border, 0.97)
+    menu:SetFrameStrata("HIGH")
+    menu:SetToplevel(true)
     menu:SetClampedToScreen(true)
+    menu:SetMovable(true)
     menu:EnableMouse(true)
     menu:EnableMouseWheel(true)
     menu:RegisterForDrag("LeftButton")
     menu:SetScript("OnDragStart", menu.StartMoving)
     menu:SetScript("OnDragStop", menu.StopMovingOrSizing)
-    tinsert(UISpecialFrames, "BestRouteMenu")
     menu:Hide()
+    tinsert(UISpecialFrames, "BestRouteMenu")
 
-    local title = menu:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 12, -10)
-    title:SetText("|cff33ccffBest Route|r  |cff888888- where to?|r")
+    local close = MakeClose(menu, function() menu:Hide() end)
+    close:SetPoint("TOPRIGHT", -10, -10)
 
-    local close = CreateFrame("Button", nil, menu, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", 2, 2)
+    local icon = menu:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture(ICON)
+    icon:SetSize(26, 26)
+    icon:SetPoint("TOPLEFT", PAD, -20)
 
-    local sl = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    sl:SetPoint("TOPLEFT", 12, -42); sl:SetText("Search")
-    local eb = CreateFrame("EditBox", "BestRouteEditSearch", menu, "InputBoxTemplate")
-    eb:SetSize(240, 20)
-    eb:SetPoint("LEFT", sl, "RIGHT", 10, 0)
+    menu.title = FS(menu, 22, C.text, "LEFT")
+    menu.title:SetPoint("LEFT", icon, "RIGHT", 10, 0)
+    menu.title:SetText("Best Route")
+
+    menu.summary = FS(menu, 12, C.dim, "LEFT")
+    menu.summary:SetPoint("TOPLEFT", PAD, -56)
+    menu.summary:SetPoint("RIGHT", menu, "RIGHT", -PAD, 0)
+    menu.summary:SetWordWrap(false)
+
+    -- search box
+    local eb = CreateFrame("EditBox", "BestRouteSearch", menu, BT)
+    eb:SetSize(FRAME_W - PAD * 2, 30)
+    eb:SetPoint("TOPLEFT", PAD, -82)
+    Flat(eb, C.card, C.border, 1)
+    eb:SetFont(FONT, 13, "")
+    eb:SetTextColor(C.text[1], C.text[2], C.text[3])
+    eb:SetTextInsets(12, 12, 0, 0)
     eb:SetAutoFocus(false)
-    eb:SetMaxLetters(24)
+    eb:SetMaxLetters(30)
+    eb.ph = FS(eb, 13, C.mute, "LEFT")
+    eb.ph:SetPoint("LEFT", 12, 0)
+    eb.ph:SetText("Where do you want to go?  (zone or city)")
+    local function PH() eb.ph:SetShown((eb:GetText() or "") == "" and not eb:HasFocus()) end
     eb:SetScript("OnEscapePressed", eb.ClearFocus)
-    eb:SetScript("OnEnterPressed", eb.ClearFocus)
+    eb:SetScript("OnEnterPressed", function(self)
+        self:ClearFocus()
+        local list = Destinations()
+        if #list == 1 then Replan(list[1]) end
+    end)
+    eb:SetScript("OnEditFocusGained", function(self) Flat(self, C.card, C.red, 1); PH() end)
+    eb:SetScript("OnEditFocusLost", function(self) Flat(self, C.card, C.border, 1); PH() end)
     eb:SetScript("OnTextChanged", function(self)
         filterText = self:GetText() or ""
         listOffset = 0
-        RefreshMenu()
+        PH()
+        RefreshUI()
     end)
+    menu.search = eb
 
+    -- destination list
+    local top = -122
     for i = 1, LIST_ROWS do
         local r = CreateFrame("Button", nil, menu)
-        r:SetSize(316, LIST_H)
-        r:SetPoint("TOPLEFT", 12, -68 - (i - 1) * LIST_H)
+        r:SetHeight(ROW_H)
+        r:SetPoint("TOPLEFT", PAD, top - (i - 1) * ROW_H)
+        r:SetPoint("RIGHT", menu, "RIGHT", -PAD, 0)
         r.bg = r:CreateTexture(nil, "BACKGROUND")
         r.bg:SetAllPoints()
-        r.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.04 or 0.08)
+        r.bar = r:CreateTexture(nil, "ARTWORK")
+        r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT"); r.bar:SetWidth(3)
         r.hl = r:CreateTexture(nil, "HIGHLIGHT")
         r.hl:SetAllPoints()
-        r.hl:SetColorTexture(0.2, 0.8, 1, 0.18)
-        r.text = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        r.text:SetPoint("LEFT", 6, 0)
-        r.text:SetJustifyH("LEFT")
-        r.zone = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        r.zone:SetPoint("RIGHT", -6, 0)
-        r:SetScript("OnClick", function(self)
-            if self.node then Replan(self.node.id) end
-        end)
+        r.hl:SetColorTexture(1, 1, 1, 0.06)
+        r.left = FS(r, 13, C.text, "LEFT")
+        r.left:SetPoint("LEFT", 14, 0)
+        r.right = FS(r, 12, C.dim, "RIGHT")
+        r.right:SetPoint("RIGHT", -10, 0)
+        r:SetScript("OnClick", function(self) if self.group then Replan(self.group) end end)
         lrows[i] = r
     end
-
-    menu.listInfo = menu:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    menu.listInfo:SetPoint("TOPLEFT", 12, -68 - LIST_ROWS * LIST_H - 2)
-
+    menu.listInfo = FS(menu, 10, C.mute, "LEFT")
+    menu.listInfo:SetPoint("TOPLEFT", PAD, top - LIST_ROWS * ROW_H - 6)
     menu:SetScript("OnMouseWheel", function(_, delta)
         local maxOff = math.max(0, #Destinations() - LIST_ROWS)
         listOffset = math.min(maxOff, math.max(0, listOffset - delta))
-        RefreshMenu()
+        RefreshUI()
     end)
 
-    local yRoute = -68 - LIST_ROWS * LIST_H - 20
-    local rh = menu:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    rh:SetPoint("TOPLEFT", 12, yRoute)
-    menu.routeHead = rh
+    -- route card
+    local cardTop = top - LIST_ROWS * ROW_H - 28
+    local card = CreateFrame("Frame", nil, menu, BT)
+    card:SetPoint("TOPLEFT", PAD, cardTop)
+    card:SetPoint("RIGHT", menu, "RIGHT", -PAD, 0)
+    card:SetHeight(44 + STEP_ROWS * STEP_H + 42)
+    Flat(card, C.card, C.border, 0.95)
+    menu.card = card
+    local accent = card:CreateTexture(nil, "ARTWORK")
+    accent:SetPoint("TOPLEFT", 1, -1); accent:SetPoint("BOTTOMLEFT", 1, 1); accent:SetWidth(3)
+    accent:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
 
-    for i = 1, STEP_LINES do
-        local fs = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        fs:SetPoint("TOPLEFT", 14, yRoute - 18 - (i - 1) * 15)
-        fs:SetWidth(312)
-        fs:SetJustifyH("LEFT")
-        srows[i] = fs
+    card.head = FS(card, 14, C.text, "LEFT")
+    card.head:SetPoint("TOPLEFT", 16, -12)
+    card.head:SetPoint("RIGHT", card, "RIGHT", -90, 0)
+    card.head:SetWordWrap(false)
+    card.total = FS(card, 14, C.gold, "RIGHT")
+    card.total:SetPoint("TOPRIGHT", -14, -12)
+    card.sub = FS(card, 11, C.dim, "LEFT")
+    card.sub:SetPoint("TOPLEFT", 16, -30)
+
+    for i = 1, STEP_ROWS do
+        local r = CreateFrame("Frame", nil, card)
+        r:SetHeight(STEP_H)
+        r:SetPoint("TOPLEFT", 8, -46 - (i - 1) * STEP_H)
+        r:SetPoint("RIGHT", card, "RIGHT", -8, 0)
+        r.bg = r:CreateTexture(nil, "BACKGROUND")
+        r.bg:SetAllPoints()
+        r.num = FS(r, 12, C.mute, "CENTER")
+        r.num:SetPoint("TOPLEFT", 4, -7); r.num:SetWidth(18)
+        r.tag = FS(r, 10, C.dim, "LEFT")
+        r.tag:SetPoint("TOPLEFT", 28, -9); r.tag:SetWidth(34)
+        r.main = FS(r, 13, C.text, "LEFT")
+        r.main:SetPoint("TOPLEFT", 66, -7)
+        r.main:SetPoint("RIGHT", r, "RIGHT", -56, 0)
+        r.main:SetWordWrap(false)
+        r.time = FS(r, 12, C.dim, "RIGHT")
+        r.time:SetPoint("TOPRIGHT", -8, -8)
+        r.via = FS(r, 10, C.mute, "LEFT")
+        r.via:SetPoint("TOPLEFT", 66, -21)
+        r.via:SetPoint("RIGHT", r, "RIGHT", -8, 0)
+        r.via:SetWordWrap(false)
+        srows[i] = r
     end
-    menu.tip = menu:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    menu.tip:SetPoint("TOPLEFT", 14, yRoute - 18 - STEP_LINES * 15 - 4)
-    menu.tip:SetWidth(312)
-    menu.tip:SetJustifyH("LEFT")
-    menu.tip:SetTextColor(1, 0.82, 0)
+    card.tip = FS(card, 11, C.gold, "LEFT")
+    card.tip:SetPoint("BOTTOMLEFT", 16, 10)
+    card.tip:SetPoint("RIGHT", card, "RIGHT", -14, 0)
+    card.tip:SetJustifyH("LEFT")
 
-    local stop = MakeButton(menu, "Cancel route", 100, 22)
-    stop:SetPoint("BOTTOMLEFT", 10, 60)
-    stop:SetScript("OnClick", function() if route then BR:Stop() end end)
-    local re = MakeButton(menu, "Re-plan", 70, 22)
-    re:SetPoint("LEFT", stop, "RIGHT", 4, 0)
-    re:SetScript("OnClick", function() if route then Replan(route.dest) end end)
-    local learn = MakeButton(menu, "Scan flight map", 110, 22)
-    learn:SetPoint("LEFT", re, "RIGHT", 4, 0)
-    learn:SetScript("OnClick", function()
+    -- footer chips
+    local cancel = MakeChip(menu, "Cancel route", 100)
+    cancel:SetPoint("BOTTOMLEFT", PAD, 42)
+    cancel:SetScript("OnClick", function() if route then BR:Stop() end end)
+    local re = MakeChip(menu, "Re-plan", 80)
+    re:SetPoint("LEFT", cancel, "RIGHT", 6, 0)
+    re:SetScript("OnClick", function() if route then Replan(route.group) end end)
+    local scan = MakeChip(menu, "Scan flight map", 120)
+    scan:SetPoint("LEFT", re, "RIGHT", 6, 0)
+    scan:SetScript("OnClick", function()
         local n = ScanTaxi()
         if n == 0 then say("Nothing new. Open a flight master's map first, then press this.") end
-        BR:Refresh()
+        RefreshUI()
+    end)
+    menu.trackerChip = MakeChip(menu, "Tracker", 70)
+    menu.trackerChip:SetPoint("LEFT", scan, "RIGHT", 6, 0)
+    menu.trackerChip:SetScript("OnClick", function()
+        db.hidden = not db.hidden
+        RefreshUI()
     end)
 
-    menu.cHide = MakeCheck(menu, "BestRouteCheckHide", "Hide arrow",
-        function() return db.hidden end, function(v) db.hidden = v; BR:Refresh() end)
-    menu.cHide:SetPoint("BOTTOMLEFT", 8, 34)
-    menu.cLock = MakeCheck(menu, "BestRouteCheckLock", "Lock arrow",
-        function() return db.locked end, function(v) db.locked = v end)
-    menu.cLock:SetPoint("LEFT", menu.cHide, "RIGHT", 90, 0)
+    local dot = menu:CreateTexture(nil, "ARTWORK")
+    dot:SetSize(7, 7)
+    dot:SetPoint("BOTTOMLEFT", PAD, 17)
+    dot:SetColorTexture(0.2, 0.83, 0.6, 1)
+    menu.ver = FS(menu, 11, C.dim, "LEFT")
+    menu.ver:SetPoint("LEFT", dot, "RIGHT", 7, 0)
 
-    menu.known = menu:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    menu.known:SetPoint("BOTTOMLEFT", 12, 8)
-    menu.known:SetWidth(316)
-    menu.known:SetJustifyH("LEFT")
-
-    menu:SetScript("OnShow", function()
-        menu.cHide.sync(); menu.cLock.sync()
-        RefreshMenu()
-    end)
+    menu:SetScript("OnShow", function() RefreshUI() end)
 end
 
-RefreshMenu = function()
+------------------------------------------------------------------------
+-- Compact tracker (like the Watchdog Black list window)
+------------------------------------------------------------------------
+
+local TR_ROWS = 6
+local tracker, trows = nil, {}
+
+local function BuildTracker()
+    local W = 270
+    tracker = CreateFrame("Frame", "BestRouteTracker", UIParent, BT)
+    tracker:SetSize(W, 100)
+    tracker:SetFrameStrata("MEDIUM")
+    tracker:SetClampedToScreen(true)
+    tracker:SetMovable(true)
+    tracker:EnableMouse(true)
+    tracker:RegisterForDrag("LeftButton")
+    Flat(tracker, C.card, C.border, 0.96)
+    tracker:SetPoint(db.point, UIParent, db.relPoint, db.x, db.y)
+
+    local accent = tracker:CreateTexture(nil, "ARTWORK")
+    accent:SetPoint("TOPLEFT", 1, -1); accent:SetPoint("BOTTOMLEFT", 1, 1); accent:SetWidth(3)
+    accent:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
+
+    tracker:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+    tracker:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local p, _, rp, x, y = self:GetPoint()
+        db.point, db.relPoint, db.x, db.y = p, rp, x, y
+    end)
+    tracker:SetScript("OnMouseUp", function(_, button)
+        if button == "RightButton" then
+            if IsShiftKeyDown() then BR:Stop() else Advance() end
+        elseif button == "LeftButton" and IsControlKeyDown() then
+            BR:ToggleMenu()
+        end
+    end)
+    tracker:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("Best Route", 0.98, 0.75, 0.14)
+        GameTooltip:AddLine("Drag: move", 1, 1, 1)
+        GameTooltip:AddLine("Right-click: skip this step", 1, 1, 1)
+        GameTooltip:AddLine("Shift+Right-click: cancel route", 1, 1, 1)
+        GameTooltip:AddLine("Ctrl+Click: open the window", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    tracker:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    tracker.title = FS(tracker, 11, C.dim, "LEFT")
+    tracker.title:SetPoint("TOPLEFT", 12, -7)
+    tracker.title:SetText("BEST ROUTE")
+    local x = MakeClose(tracker, function() BR:Stop() end)
+    x:SetSize(16, 16)
+    x:SetPoint("TOPRIGHT", -4, -4)
+    x.text:SetFont(FONT, 13, "")
+
+    tracker.dest = FS(tracker, 14, C.text, "LEFT")
+    tracker.dest:SetPoint("TOPLEFT", 12, -24)
+    tracker.dest:SetPoint("RIGHT", tracker, "RIGHT", -80, 0)
+    tracker.dest:SetWordWrap(false)
+    tracker.left = FS(tracker, 12, C.gold, "RIGHT")
+    tracker.left:SetPoint("TOPRIGHT", -12, -26)
+
+    for i = 1, TR_ROWS do
+        local r = CreateFrame("Frame", nil, tracker)
+        r:SetHeight(18)
+        r:SetPoint("TOPLEFT", 8, -46 - (i - 1) * 18)
+        r:SetPoint("RIGHT", tracker, "RIGHT", -8, 0)
+        r.bg = r:CreateTexture(nil, "BACKGROUND")
+        r.bg:SetAllPoints()
+        r.tag = FS(r, 9, C.dim, "LEFT")
+        r.tag:SetPoint("LEFT", 6, 0); r.tag:SetWidth(32)
+        r.main = FS(r, 12, C.text, "LEFT")
+        r.main:SetPoint("LEFT", 40, 0)
+        r.main:SetPoint("RIGHT", r, "RIGHT", -44, 0)
+        r.main:SetWordWrap(false)
+        r.time = FS(r, 11, C.dim, "RIGHT")
+        r.time:SetPoint("RIGHT", -4, 0)
+        trows[i] = r
+    end
+end
+
+local function RefreshTracker()
+    if not route or db.hidden then
+        if tracker then tracker:Hide() end
+        return
+    end
+    if not tracker then BuildTracker() end
+    tracker:Show()
+    tracker.dest:SetText(route.group.label)
+    tracker.left:SetText("~" .. FmtTime(RemainingTime()))
+    local n = math.min(#route.steps, TR_ROWS)
+    for i = 1, TR_ROWS do
+        local s, r = route.steps[i], trows[i]
+        if s and i <= n then
+            local col = KIND_COLOR[s.kind]
+            r.tag:SetText(KIND_TAG[s.kind])
+            r.main:SetText(StepText(s))
+            r.time:SetText(FmtTime(s.t))
+            if i < route.cur then
+                r.tag:SetTextColor(C.mute[1], C.mute[2], C.mute[3])
+                r.main:SetTextColor(C.mute[1], C.mute[2], C.mute[3])
+                r.time:SetTextColor(C.mute[1], C.mute[2], C.mute[3])
+                r.bg:SetColorTexture(0, 0, 0, 0)
+            elseif i == route.cur then
+                r.tag:SetTextColor(col[1], col[2], col[3])
+                r.main:SetTextColor(1, 1, 1)
+                r.time:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+                r.bg:SetColorTexture(1, 1, 1, 0.07)
+            else
+                r.tag:SetTextColor(col[1], col[2], col[3])
+                r.main:SetTextColor(C.text[1], C.text[2], C.text[3])
+                r.time:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
+                r.bg:SetColorTexture(0, 0, 0, 0)
+            end
+            r:Show()
+        else
+            r:Hide()
+        end
+    end
+    tracker:SetHeight(52 + n * 18)
+end
+
+------------------------------------------------------------------------
+-- Refresh everything
+------------------------------------------------------------------------
+
+local function RefreshMenu()
     if not menu or not menu:IsShown() or not db then return end
+    local kc = KnownCount()
+    if kc == 0 then
+        menu.summary:SetText("No flight points learned yet. Talk to any flight master once.")
+    else
+        menu.summary:SetText(string.format("Fastest way across Azeroth  -  %d flight points unlocked", kc))
+    end
+    menu.ver:SetText("Planner  -  v" .. (GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version")
+        or (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version")) or ""))
+    menu.trackerChip:SetActive(not db.hidden)
+
     local list = Destinations()
     for i = 1, LIST_ROWS do
-        local n = list[i + listOffset]
+        local g = list[i + listOffset]
         local r = lrows[i]
-        r.node = n
-        if n then
-            r.text:SetText(n.name)
-            if charDB.known[n.id] then r.text:SetTextColor(0.6, 1, 0.6) else r.text:SetTextColor(1, 1, 1) end
-            r.zone:SetText(n.zone)
+        r.group = g
+        if g then
+            if i % 2 == 0 then r.bg:SetColorTexture(C.card[1], C.card[2], C.card[3], 0.55)
+            else r.bg:SetColorTexture(C.card[1], C.card[2], C.card[3], 0.25) end
+            local active = route and route.group == g
+            if active then r.bar:SetColorTexture(C.red[1], C.red[2], C.red[3], 1); r.bar:Show()
+            elseif GroupKnown(g) then r.bar:SetColorTexture(C.green[1], C.green[2], C.green[3], 1); r.bar:Show()
+            else r.bar:Hide() end
+            r.left:SetText(g.label)
+            r.right:SetText(g.village)
             r:Show()
         else
             r:Hide()
         end
     end
     if #list > LIST_ROWS then
-        menu.listInfo:SetText(string.format("%d-%d of %d  (mouse wheel to scroll; green = flight point unlocked)",
+        menu.listInfo:SetText(string.format("%d-%d of %d   -   mouse wheel to scroll   -   green bar = flight point unlocked",
             listOffset + 1, math.min(#list, listOffset + LIST_ROWS), #list))
+    elseif #list == 0 then
+        menu.listInfo:SetText("No place matches that search.")
     else
-        menu.listInfo:SetText("Green = flight point unlocked")
+        menu.listInfo:SetText("Green bar = flight point unlocked")
     end
 
+    local card = menu.card
     if route then
-        menu.routeHead:SetText(string.format("Route to %s  |cff888888~%s total|r",
-            NODES[route.dest].name, FmtTime(route.total)))
-        for i = 1, STEP_LINES do
-            local s = route.steps[i]
+        card.head:SetText(route.group.label)
+        card.total:SetText("~" .. FmtTime(route.total))
+        card.sub:SetText(string.format("%d step%s  -  walking %d yd/s", #route.steps, #route.steps == 1 and "" or "s", db.walk))
+        for i = 1, STEP_ROWS do
+            local s, r = route.steps[i], srows[i]
             if s then
-                local mark = (i < route.cur) and "|cff666666" or (i == route.cur and "|cffffd100> " or "|cffffffff")
-                srows[i]:SetText(string.format("%s%d. %s  (%s)|r", mark, i, StepText(s), FmtTime(s.t)))
+                local col = KIND_COLOR[s.kind]
+                if i % 2 == 0 then r.bg:SetColorTexture(1, 1, 1, 0.03) else r.bg:SetColorTexture(1, 1, 1, 0.06) end
+                r.num:SetText(i)
+                r.tag:SetText(KIND_TAG[s.kind])
+                r.main:SetText(StepText(s))
+                r.time:SetText(FmtTime(s.t))
+                r.via:SetText(StepSub(s) or "")
+                local done = i < route.cur
+                local cur = i == route.cur
+                if done then
+                    r.tag:SetTextColor(C.mute[1], C.mute[2], C.mute[3])
+                    r.main:SetTextColor(C.mute[1], C.mute[2], C.mute[3])
+                    r.num:SetTextColor(C.mute[1], C.mute[2], C.mute[3])
+                else
+                    r.tag:SetTextColor(col[1], col[2], col[3])
+                    r.main:SetTextColor(cur and 1 or C.text[1], cur and 1 or C.text[2], cur and 1 or C.text[3])
+                    r.num:SetTextColor(cur and C.gold[1] or C.mute[1], cur and C.gold[2] or C.mute[2], cur and C.gold[3] or C.mute[3])
+                end
+                r.time:SetTextColor((cur and C.gold or C.dim)[1], (cur and C.gold or C.dim)[2], (cur and C.gold or C.dim)[3])
+                r:Show()
             else
-                srows[i]:SetText("")
+                r:Hide()
             end
         end
-        if #route.steps > STEP_LINES then srows[STEP_LINES]:SetText("... and more steps (follow the arrow)") end
-        menu.tip:SetText(route.tip or "")
+        card.tip:SetText(route.tip or "")
     else
-        menu.routeHead:SetText("Pick a destination above")
-        for i = 1, STEP_LINES do srows[i]:SetText("") end
-        menu.tip:SetText("")
-    end
-
-    local kc = KnownCount()
-    if kc == 0 then
-        menu.known:SetText("No flight points learned yet: open any flight master's map once.")
-    else
-        menu.known:SetText(string.format("Flight points unlocked: %d. Walking speed: %d yd/s (/br speed N).", kc, db.walk))
+        card.head:SetText("Pick a destination above")
+        card.total:SetText("")
+        card.sub:SetText("")
+        for i = 1, STEP_ROWS do srows[i]:Hide() end
+        card.tip:SetText("")
     end
 end
+
+RefreshUI = function()
+    RefreshTracker()
+    RefreshMenu()
+end
+BR.Refresh = RefreshUI
 
 function BR:ToggleMenu()
     if not menu then BuildMenu() end
@@ -834,7 +1098,7 @@ function BR:ToggleMenu()
 end
 
 ------------------------------------------------------------------------
--- Minimap button
+-- Minimap button (Watchdog style)
 ------------------------------------------------------------------------
 
 local function BuildMinimapButton()
@@ -842,23 +1106,31 @@ local function BuildMinimapButton()
     mb:SetSize(31, 31)
     mb:SetFrameStrata("MEDIUM")
     mb:SetFrameLevel(8)
+    mb:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
     mb:RegisterForClicks("LeftButtonUp")
     mb:RegisterForDrag("LeftButton")
-    local bg = mb:CreateTexture(nil, "BACKGROUND")
-    bg:SetSize(20, 20); bg:SetPoint("CENTER")
-    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+
+    local back = mb:CreateTexture(nil, "BACKGROUND")
+    back:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    back:SetSize(22, 22)
+    back:SetPoint("TOPLEFT", 5, -4)
+
     local icon = mb:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(17, 17); icon:SetPoint("CENTER")
-    icon:SetTexture("Interface\\AddOns\\BestRoute\\arrow")
-    icon:SetVertexColor(0.2, 0.8, 1)
+    icon:SetTexture(ICON)
+    icon:SetSize(18, 18)
+    icon:SetPoint("TOPLEFT", 7, -6)
+
     local border = mb:CreateTexture(nil, "OVERLAY")
-    border:SetSize(53, 53); border:SetPoint("TOPLEFT")
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    border:SetSize(53, 53)
+    border:SetPoint("TOPLEFT")
 
     local function Place()
         local a = math.rad(db.mmAngle or 225)
         mb:ClearAllPoints()
-        mb:SetPoint("CENTER", Minimap, "CENTER", 80 * math.cos(a), 80 * math.sin(a))
+        local w = Minimap:GetWidth()
+        local r = (w and w > 10) and (w / 2 + 5) or 80
+        mb:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
     end
     Place()
 
@@ -875,7 +1147,7 @@ local function BuildMinimapButton()
     mb:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
     mb:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("Best Route", 0.2, 0.8, 1)
+        GameTooltip:SetText("Best Route")
         GameTooltip:AddLine("Click: where do you want to go?", 1, 1, 1)
         GameTooltip:AddLine("Drag: move button", 1, 1, 1)
         GameTooltip:Show()
@@ -887,14 +1159,15 @@ end
 -- Slash commands
 ------------------------------------------------------------------------
 
-local function FindNode(text)
+local function FindDest(text)
     text = text:lower()
     local exact, part
-    for _, n in ipairs(NODE_LIST) do
-        if n.fp then
-            local nm = n.name:lower()
-            if nm == text or ALIAS[text] == n.id then exact = n
-            elseif not part and (nm:find(text, 1, true) or n.zone:lower():find(text, 1, true)) then part = n end
+    for _, g in ipairs(DEST) do
+        local lb, vl = g.label:lower(), g.village:lower()
+        if lb == text or vl == text then exact = g
+        else
+            for _, n in ipairs(g.nodes) do if ALIAS[text] == n.id then exact = g end end
+            if not part and (lb:find(text, 1, true) or vl:find(text, 1, true) or g.zone:lower():find(text, 1, true)) then part = g end
         end
     end
     return exact or part
@@ -903,11 +1176,11 @@ end
 local function Help()
     say("Pick a destination and I find the fastest way (walk / fly / boat / tram). Commands (/br):")
     print("  |cffffff00/br|r  - open the window")
-    print("  |cffffff00/br to|r <place>  - plan a route, e.g. /br to everlook")
-    print("  |cffffff00/br stop|r, |cffffff00/br replan|r, |cffffff00/br skip|r")
-    print("  |cffffff00/br known|r  - list unlocked flight points; |cffffff00/br learn|r <place>, |cffffff00/br unlearn|r <place>, |cffffff00/br knowall|r")
+    print("  |cffffff00/br to|r <zone>  - plan a route, e.g. /br to winterspring")
+    print("  |cffffff00/br stop|r, |cffffff00/br replan|r, |cffffff00/br skip|r, |cffffff00/br route|r (print the steps)")
+    print("  |cffffff00/br known|r, |cffffff00/br learn|r <zone>, |cffffff00/br unlearn|r <zone>, |cffffff00/br knowall|r")
     print("  |cffffff00/br speed|r <yd/s>  - your walking speed (7 no mount, 11 with 60% mount)")
-    print("  |cffffff00/br scale|r, |cffffff00lock|r/|cffffff00unlock|r, |cffffff00hide|r/|cffffff00show|r, |cffffff00reset|r, |cffffff00debug|r, |cffffff00taxi|r")
+    print("  |cffffff00/br tracker|r, |cffffff00lock|r/|cffffff00unlock|r, |cffffff00reset|r, |cffffff00debug|r, |cffffff00taxi|r")
 end
 
 SLASH_BESTROUTE1 = "/br"
@@ -923,48 +1196,46 @@ SlashCmdList["BESTROUTE"] = function(msg)
     if cmd == "" or cmd == "menu" then BR:ToggleMenu()
     elseif cmd == "help" then Help()
     elseif cmd == "to" or cmd == "go" then
-        local n = FindNode(rest)
-        if not n then say("Unknown place: " .. rest .. ". Open /br to see the list.") return end
-        Replan(n.id)
+        local g = FindDest(rest)
+        if not g then say("Unknown place: " .. rest .. ". Open /br to see the list.") return end
+        Replan(g)
     elseif cmd == "stop" or cmd == "clear" then BR:Stop()
-    elseif cmd == "replan" then if route then Replan(route.dest) else say("No active route.") end
-    elseif cmd == "skip" or cmd == "next" then Advance(); BR:Refresh()
+    elseif cmd == "replan" then if route then Replan(route.group) else say("No active route.") end
+    elseif cmd == "skip" or cmd == "next" then Advance()
     elseif cmd == "route" or cmd == "steps" then
         if not route then say("No active route.") return end
-        say(string.format("Route to %s (~%s):", NODES[route.dest].name, FmtTime(route.total)))
+        say(string.format("Route to %s (~%s):", route.group.label, FmtTime(route.total)))
         for i, st in ipairs(route.steps) do
             print(string.format("  %s%d. %s  (%s)", i == route.cur and "> " or "", i, StepText(st), FmtTime(st.t)))
+            local sub = StepSub(st)
+            if sub then print("       " .. sub) end
         end
         if route.tip then print("  " .. route.tip) end
     elseif cmd == "known" then
         local out = {}
-        for _, n in ipairs(NODE_LIST) do if n.fp and charDB.known[n.id] then tinsert(out, n.name) end end
+        for _, n in ipairs(NODE_LIST) do if n.fp and charDB.known[n.id] then tinsert(out, n.label .. " (" .. n.name .. ")") end end
         say(#out == 0 and "No flight points learned yet." or ("Unlocked: " .. table.concat(out, ", ")))
     elseif cmd == "learn" or cmd == "unlearn" then
-        local n = FindNode(rest)
-        if not n then say("Unknown place: " .. rest) return end
-        charDB.known[n.id] = (cmd == "learn") or nil
-        say(n.name .. (cmd == "learn" and " marked as unlocked." or " marked as locked."))
-        BR:Refresh()
+        local g = FindDest(rest)
+        if not g then say("Unknown place: " .. rest) return end
+        for _, n in ipairs(g.nodes) do charDB.known[n.id] = (cmd == "learn") or nil end
+        say(g.label .. (cmd == "learn" and " marked as unlocked." or " marked as locked."))
+        RefreshUI()
     elseif cmd == "knowall" then
         for _, n in ipairs(NODE_LIST) do if n.fp then charDB.known[n.id] = true end end
         say("All flight points marked as unlocked.")
-        BR:Refresh()
+        RefreshUI()
     elseif cmd == "speed" then
         local s = tonumber(rest)
         if not s or s < 3 or s > 30 then say("Speed must be 3-30 yards/second (7 = no mount).") return end
-        db.walk = s; say("Walking speed: " .. s .. " yd/s"); BR:Refresh()
-    elseif cmd == "scale" then
-        local s = tonumber(rest)
-        if not s or s < 0.5 or s > 3 then say("Scale must be between 0.5 and 3.") return end
-        db.scale = s; ApplyFrameSettings()
-    elseif cmd == "lock" then db.locked = true; say("Arrow locked.")
-    elseif cmd == "unlock" then db.locked = false; say("Arrow unlocked (drag to move).")
-    elseif cmd == "show" then db.hidden = false; BR:Refresh()
-    elseif cmd == "hide" then db.hidden = true; BR:Refresh()
+        db.walk = s; say("Walking speed: " .. s .. " yd/s"); RefreshUI()
+    elseif cmd == "tracker" then db.hidden = not db.hidden; RefreshUI()
+    elseif cmd == "lock" then db.locked = true; say("Tracker locked.")
+    elseif cmd == "unlock" then db.locked = false; say("Tracker unlocked (drag to move).")
     elseif cmd == "reset" then
-        db.scale, db.point, db.relPoint, db.x, db.y = 1, "CENTER", "CENTER", 0, 180
-        ApplyFrameSettings(); say("Arrow position reset.")
+        db.point, db.relPoint, db.x, db.y = "CENTER", "CENTER", 0, 120
+        if tracker then tracker:ClearAllPoints(); tracker:SetPoint(db.point, UIParent, db.relPoint, db.x, db.y) end
+        say("Tracker position reset.")
     elseif cmd == "taxi" then
         if not NumTaxiNodes then say("No taxi API.") return end
         local n = NumTaxiNodes() or 0
@@ -990,6 +1261,16 @@ ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:RegisterEvent("TAXIMAP_OPENED")
 ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+local acc = 0
+ev:SetScript("OnUpdate", function(_, elapsed)
+    acc = acc + elapsed
+    if acc < 0.5 then return end
+    acc = 0
+    if route then
+        CheckProgress()
+        RefreshTracker()
+    end
+end)
 ev:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
         BestRouteDB = BestRouteDB or {}
@@ -997,8 +1278,8 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         for k, v in pairs(DEFAULTS) do
             if db[k] == nil then db[k] = (type(v) == "table") and {} or v end
         end
-        db.waypoints = nil -- old versions
-        ApplyFrameSettings()
+        db.waypoints, db.scale, db.arrive = nil, nil, nil -- old versions
+        if type(db.route) == "table" and not db.route.dest then db.route = nil end
     elseif event == "PLAYER_LOGIN" then
         if not HasMapAPI() then
             say("Warning: this client lacks the C_Map API; Best Route can't work.")
@@ -1009,17 +1290,19 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         charDB = db.chars[key]
         charDB.known = charDB.known or {}
         pcall(BuildMinimapButton)
-        if db.route and db.route.dest and NODES[db.route.dest] then
-            pcall(Replan, db.route.dest, true)
+        if db.route and db.route.dest then
+            for _, g in ipairs(DEST) do
+                if g.label == db.route.dest then pcall(Replan, g, true) end
+            end
         end
-        BR:Refresh()
+        RefreshUI()
         say("loaded. Click the minimap button or type |cffffff00/br|r.")
     elseif event == "TAXIMAP_OPENED" then
         if charDB then
             ScanTaxi()
-            BR:Refresh()
+            RefreshUI()
         end
     elseif event == "ZONE_CHANGED_NEW_AREA" then
-        BR:Refresh()
+        RefreshUI()
     end
 end)
