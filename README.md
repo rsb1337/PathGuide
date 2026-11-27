@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" alt="Path Guide" width="220"></p>
+
 # Path Guide
 
 Travel planner addon for **WoW Forever**, for **Alliance and Horde** (detected automatically). Pick a destination zone and Path Guide finds the fastest mix of walking, flight paths, boats, zeppelins and the Deeprun Tram, using only the flight points your character has unlocked.

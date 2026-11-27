@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.8
+- New logo: eagle emblem on the minimap button, the main window, the compact tracker and the AddOns list.
+
 ## 0.1.7
 - Horde support: faction detected automatically (Horde flight network, Orgrimmar / Undercity / Grom'gol zeppelins, Horde destination list).
 - Flights inside one zone show the villages ("Booty Bay > Grom'gol").
