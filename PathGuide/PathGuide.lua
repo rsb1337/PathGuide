@@ -1,5 +1,5 @@
 --[[
-  Best Route  -  "Which way is the best path?"  -  "Right direction!"
+  Path Guide  -  travel planner for WoW Forever
   Travel planner for WoW Forever (Alliance): pick a destination and the addon
   finds the fastest mix of walking, flying, boats and the Deeprun Tram,
   using only the flight points YOU have unlocked.
@@ -7,13 +7,13 @@
 
 local ADDON_NAME = ...
 local BR = {}
-_G.BestRoute = BR
+_G.PathGuide = BR
 
 local sqrt, abs, pi, floor = math.sqrt, math.abs, math.pi, math.floor
 local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
 local tinsert, tremove = table.insert, table.remove
 
-local PREFIX = "|cff33ccffBest Route|r: "
+local PREFIX = "|cff33ccffPath Guide|r: "
 local function say(msg) print(PREFIX .. msg) end
 
 local DEFAULTS = {
@@ -670,7 +670,7 @@ end
 
 local BT = BackdropTemplateMixin and "BackdropTemplate" or nil
 local FONT = STANDARD_TEXT_FONT
-local ICON = "Interface\\AddOns\\BestRoute\\icon"
+local ICON = "Interface\\AddOns\\PathGuide\\icon"
 
 local C = {
     bg     = { 0.043, 0.055, 0.075 },
@@ -787,7 +787,7 @@ local function GroupKnown(g)
 end
 
 local function BuildMenu()
-    menu = CreateFrame("Frame", "BestRouteMenu", UIParent, BT)
+    menu = CreateFrame("Frame", "PathGuideMenu", UIParent, BT)
     menu:SetSize(FRAME_W, FRAME_H)
     menu:SetPoint("CENTER", UIParent, "CENTER", -260, 0)
     Flat(menu, C.bg, C.border, 0.97)
@@ -801,7 +801,7 @@ local function BuildMenu()
     menu:SetScript("OnDragStart", menu.StartMoving)
     menu:SetScript("OnDragStop", menu.StopMovingOrSizing)
     menu:Hide()
-    tinsert(UISpecialFrames, "BestRouteMenu")
+    tinsert(UISpecialFrames, "PathGuideMenu")
 
     local close = MakeClose(menu, function() menu:Hide() end)
     close:SetPoint("TOPRIGHT", -10, -10)
@@ -813,7 +813,7 @@ local function BuildMenu()
 
     menu.title = FS(menu, 22, C.text, "LEFT")
     menu.title:SetPoint("LEFT", icon, "RIGHT", 10, 0)
-    menu.title:SetText("Best Route")
+    menu.title:SetText("Path Guide")
 
     menu.summary = FS(menu, 12, C.dim, "LEFT")
     menu.summary:SetPoint("TOPLEFT", PAD, -56)
@@ -821,7 +821,7 @@ local function BuildMenu()
     menu.summary:SetWordWrap(false)
 
     -- search box
-    local eb = CreateFrame("EditBox", "BestRouteSearch", menu, BT)
+    local eb = CreateFrame("EditBox", "PathGuideSearch", menu, BT)
     eb:SetSize(FRAME_W - PAD * 2, 30)
     eb:SetPoint("TOPLEFT", PAD, -82)
     Flat(eb, C.card, C.border, 1)
@@ -979,7 +979,7 @@ local tracker, trows = nil, {}
 
 local function BuildTracker()
     local W = 270
-    tracker = CreateFrame("Frame", "BestRouteTracker", UIParent, BT)
+    tracker = CreateFrame("Frame", "PathGuideTracker", UIParent, BT)
     tracker:SetSize(W, 100)
     tracker:SetFrameStrata("MEDIUM")
     tracker:SetClampedToScreen(true)
@@ -1008,7 +1008,7 @@ local function BuildTracker()
     end)
     tracker:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("Best Route", 0.98, 0.75, 0.14)
+        GameTooltip:AddLine("Path Guide", 0.98, 0.75, 0.14)
         GameTooltip:AddLine("Drag: move", 1, 1, 1)
         GameTooltip:AddLine("Right-click: skip this step", 1, 1, 1)
         GameTooltip:AddLine("Shift+Right-click: cancel route", 1, 1, 1)
@@ -1019,7 +1019,7 @@ local function BuildTracker()
 
     tracker.title = FS(tracker, 11, C.dim, "LEFT")
     tracker.title:SetPoint("TOPLEFT", 12, -7)
-    tracker.title:SetText("BEST ROUTE")
+    tracker.title:SetText("PATH GUIDE")
     local x = MakeClose(tracker, function() BR:Stop() end)
     x:SetSize(16, 16)
     x:SetPoint("TOPRIGHT", -4, -4)
@@ -1215,7 +1215,7 @@ end
 ------------------------------------------------------------------------
 
 local function BuildMinimapButton()
-    local mb = CreateFrame("Button", "BestRouteMinimapButton", Minimap)
+    local mb = CreateFrame("Button", "PathGuideMinimapButton", Minimap)
     mb:SetSize(31, 31)
     mb:SetFrameStrata("MEDIUM")
     mb:SetFrameLevel(8)
@@ -1260,7 +1260,7 @@ local function BuildMinimapButton()
     mb:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
     mb:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText("Best Route")
+        GameTooltip:SetText("Path Guide")
         GameTooltip:AddLine("Click: where do you want to go?", 1, 1, 1)
         GameTooltip:AddLine("Drag: move button", 1, 1, 1)
         GameTooltip:Show()
@@ -1287,19 +1287,19 @@ local function FindDest(text)
 end
 
 local function Help()
-    say("Pick a destination and I find the fastest way (walk / fly / boat / tram). Commands (/br):")
-    print("  |cffffff00/br|r  - open the window")
-    print("  |cffffff00/br to|r <zone>  - plan a route, e.g. /br to winterspring")
-    print("  |cffffff00/br stop|r, |cffffff00/br replan|r, |cffffff00/br skip|r, |cffffff00/br alt|r / |cffffff00/br best|r, |cffffff00/br route|r (print the steps)")
-    print("  |cffffff00/br known|r, |cffffff00/br learn|r <zone>, |cffffff00/br unlearn|r <zone>, |cffffff00/br knowall|r")
-    print("  |cffffff00/br speed|r <yd/s>  - your walking speed (7 no mount, 11 with 60% mount)")
-    print("  |cffffff00/br tracker|r, |cffffff00lock|r/|cffffff00unlock|r, |cffffff00reset|r, |cffffff00debug|r, |cffffff00taxi|r")
+    say("Pick a destination and I find the fastest way (walk / fly / boat / tram). Commands (/pg):")
+    print("  |cffffff00/pg|r  - open the window")
+    print("  |cffffff00/pg to|r <zone>  - plan a route, e.g. /pg to winterspring")
+    print("  |cffffff00/pg stop|r, |cffffff00/pg replan|r, |cffffff00/pg skip|r, |cffffff00/pg alt|r / |cffffff00/pg best|r, |cffffff00/pg route|r (print the steps)")
+    print("  |cffffff00/pg known|r, |cffffff00/pg learn|r <zone>, |cffffff00/pg unlearn|r <zone>, |cffffff00/pg knowall|r")
+    print("  |cffffff00/pg speed|r <yd/s>  - your walking speed (7 no mount, 11 with 60% mount)")
+    print("  |cffffff00/pg tracker|r, |cffffff00lock|r/|cffffff00unlock|r, |cffffff00reset|r, |cffffff00debug|r, |cffffff00taxi|r")
 end
 
-SLASH_BESTROUTE1 = "/br"
-SLASH_BESTROUTE2 = "/bestroute"
-SLASH_BESTROUTE3 = "/route"
-SlashCmdList["BESTROUTE"] = function(msg)
+SLASH_PATHGUIDE1 = "/pg"
+SLASH_PATHGUIDE2 = "/pathguide"
+SLASH_PATHGUIDE3 = "/route"
+SlashCmdList["PATHGUIDE"] = function(msg)
     if not db then return end
     if not HasMapAPI() then say("This client has no C_Map API; the addon can't work here.") return end
     msg = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -1310,7 +1310,7 @@ SlashCmdList["BESTROUTE"] = function(msg)
     elseif cmd == "help" then Help()
     elseif cmd == "to" or cmd == "go" then
         local g = FindDest(rest)
-        if not g then say("Unknown place: " .. rest .. ". Open /br to see the list.") return end
+        if not g then say("Unknown place: " .. rest .. ". Open /pg to see the list.") return end
         Replan(g)
     elseif cmd == "stop" or cmd == "clear" then BR:Stop()
     elseif cmd == "replan" then if route then Replan(route.group, false, route.sel) else say("No active route.") end
@@ -1390,8 +1390,8 @@ ev:SetScript("OnUpdate", function(_, elapsed)
 end)
 ev:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
-        BestRouteDB = BestRouteDB or {}
-        db = BestRouteDB
+        PathGuideDB = PathGuideDB or {}
+        db = PathGuideDB
         for k, v in pairs(DEFAULTS) do
             if db[k] == nil then db[k] = (type(v) == "table") and {} or v end
         end
@@ -1399,7 +1399,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         if type(db.route) == "table" and not db.route.dest then db.route = nil end
     elseif event == "PLAYER_LOGIN" then
         if not HasMapAPI() then
-            say("Warning: this client lacks the C_Map API; Best Route can't work.")
+            say("Warning: this client lacks the C_Map API; Path Guide can't work.")
             return
         end
         local key = CharKey()
@@ -1413,7 +1413,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             end
         end
         RefreshUI()
-        say("loaded. Click the minimap button or type |cffffff00/br|r.")
+        say("loaded. Click the minimap button or type |cffffff00/pg|r.")
     elseif event == "TAXIMAP_OPENED" then
         if charDB then
             ScanTaxi()

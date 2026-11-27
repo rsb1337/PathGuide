@@ -1,7 +1,7 @@
 ## Interface: 16001
-## Title: Best Route
+## Title: Path Guide
 ## Notes: Travel planner: pick a destination and get the fastest mix of walking, flying, boats and the tram, using the flight points you have unlocked.
 ## Author: rsb
-## Version: 0.1.5
-## SavedVariables: BestRouteDB
-BestRoute.lua
+## Version: 0.1.6
+## SavedVariables: PathGuideDB
+PathGuide.lua
