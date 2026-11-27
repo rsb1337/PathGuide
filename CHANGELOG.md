@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.16
+- Compact tracker: new route selector next to the title. Click it to switch between Best, Alternative and Hearthstone, each with its time.
+- Compact tracker: removed the close button and the skip step / shift shortcuts. Right-click now just closes the window.
+- Main window: removed the Cancel route, Re-plan and Scan flight map buttons. Only the Tracker button is left.
+
 ## 0.1.15
 - Hearthstone route: a third option next to Best route and Alternative. The addon reads where your Hearthstone is bound and its cooldown, uses it as the first step and plans the rest from there. The quickest of the three options is highlighted.
 - If the Hearthstone is on cooldown, its remaining time is added to the route; the option is unavailable if you have no Hearthstone or the bind location is unknown.

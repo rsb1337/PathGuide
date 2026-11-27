@@ -1158,21 +1158,8 @@ local function BuildMenu()
 
     -- footer: below the card, with its own breathing room
     local footY = cardTop - CARD_H - 16
-    local cancel = MakeChip(menu, "Cancel route", 100)
-    cancel:SetPoint("TOPLEFT", PAD, footY)
-    cancel:SetScript("OnClick", function() if route then BR:Stop() end end)
-    local re = MakeChip(menu, "Re-plan", 80)
-    re:SetPoint("LEFT", cancel, "RIGHT", 6, 0)
-    re:SetScript("OnClick", function() if route then Replan(route.group, false, route.sel) end end)
-    local scan = MakeChip(menu, "Scan flight map", 120)
-    scan:SetPoint("LEFT", re, "RIGHT", 6, 0)
-    scan:SetScript("OnClick", function()
-        local n = ScanTaxi()
-        if n == 0 then say("Nothing new. Open a flight master's map first, then press this.") end
-        RefreshUI()
-    end)
     menu.trackerChip = MakeChip(menu, "Tracker", 70)
-    menu.trackerChip:SetPoint("LEFT", scan, "RIGHT", 6, 0)
+    menu.trackerChip:SetPoint("TOPLEFT", PAD, footY)
     menu.trackerChip:SetScript("OnClick", function()
         db.hidden = not db.hidden
         RefreshUI()
@@ -1219,7 +1206,7 @@ local function BuildTracker()
     end)
     tracker:SetScript("OnMouseUp", function(_, button)
         if button == "RightButton" then
-            if IsShiftKeyDown() then BR:Stop() else Advance() end
+            BR:Stop()
         elseif button == "LeftButton" and IsControlKeyDown() then
             BR:ToggleMenu()
         end
@@ -1228,8 +1215,7 @@ local function BuildTracker()
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("Path Guide", 0.98, 0.75, 0.14)
         GameTooltip:AddLine("Drag: move", 1, 1, 1)
-        GameTooltip:AddLine("Right-click: skip this step", 1, 1, 1)
-        GameTooltip:AddLine("Shift+Right-click: cancel route", 1, 1, 1)
+        GameTooltip:AddLine("Right-click: close", 1, 1, 1)
         GameTooltip:AddLine("Ctrl+Click: open the window", 1, 1, 1)
         GameTooltip:Show()
     end)
@@ -1238,10 +1224,42 @@ local function BuildTracker()
     tracker.title = FS(tracker, 11, C.dim, "LEFT")
     tracker.title:SetPoint("TOPLEFT", 12, -7)
     tracker.title:SetText("PATH GUIDE")
-    local x = MakeClose(tracker, function() BR:Stop() end)
-    x:SetSize(16, 16)
-    x:SetPoint("TOPRIGHT", -4, -4)
-    x.text:SetFont(FONT, 13, "")
+    -- route selector: click to choose Best / Alternative / Hearthstone
+    local NAMES = { "Best", "Alternative", "Hearthstone" }
+    local sel = CreateFrame("Button", nil, tracker, BT)
+    sel:SetSize(150, 18)
+    sel:SetPoint("TOPRIGHT", -8, -5)
+    Flat(sel, C.tile, C.border, 1)
+    sel.text = FS(sel, 11, C.text, "CENTER")
+    sel.text:SetPoint("CENTER", 0, 0)
+    tracker.sel = sel
+    local pop = CreateFrame("Frame", nil, tracker, BT)
+    pop:SetFrameStrata("DIALOG")
+    pop:SetSize(150, 3 * 20 + 4)
+    pop:SetPoint("TOPRIGHT", sel, "BOTTOMRIGHT", 0, -2)
+    Flat(pop, C.card, C.border, 1)
+    pop:Hide()
+    tracker.pop = pop
+    pop.items = {}
+    for i = 1, 3 do
+        local it = CreateFrame("Button", nil, pop)
+        it:SetSize(146, 20)
+        it:SetPoint("TOPLEFT", 2, -2 - (i - 1) * 20)
+        it.bg = it:CreateTexture(nil, "BACKGROUND")
+        it.bg:SetAllPoints()
+        it.text = FS(it, 11, C.text, "LEFT")
+        it.text:SetPoint("LEFT", 8, 0)
+        it.time = FS(it, 11, C.gold, "RIGHT")
+        it.time:SetPoint("RIGHT", -8, 0)
+        it:SetScript("OnEnter", function(self) self.bg:SetColorTexture(1, 1, 1, 0.08) end)
+        it:SetScript("OnLeave", function(self) self.bg:SetColorTexture(0, 0, 0, 0) end)
+        it:SetScript("OnClick", function() pop:Hide(); if route and route.opts[i] then SelectOption(i) end end)
+        pop.items[i] = it
+    end
+    sel:SetScript("OnClick", function()
+        if pop:IsShown() then pop:Hide() else pop:Show() end
+    end)
+    tracker.SelNames = NAMES
 
     tracker.dest = FS(tracker, 14, C.text, "LEFT")
     tracker.dest:SetPoint("TOPLEFT", 12, -29)
@@ -1276,6 +1294,20 @@ local function RefreshTracker()
     tracker:Show()
     tracker.dest:SetText(route.group.label)
     tracker.left:SetText("~" .. FmtTime(RemainingTime()))
+    do
+        local names = tracker.SelNames
+        local sel = route.sel or 1
+        local o = route.opts[sel]
+        tracker.sel.text:SetText(names[sel] .. "  " .. (o and FmtTime(o.total) or "-") .. "  v")
+        for i = 1, 3 do
+            local it, oi = tracker.pop.items[i], route.opts[i]
+            it.text:SetText(names[i])
+            it.time:SetText(oi and FmtTime(oi.total) or "-")
+            local c = oi and (i == sel and C.gold or C.text) or C.mute
+            it.text:SetTextColor(c[1], c[2], c[3])
+        end
+        tracker.pop:Hide()
+    end
     local n = math.min(#route.steps, TR_ROWS)
     for i = 1, TR_ROWS do
         local s, r = route.steps[i], trows[i]
