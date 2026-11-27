@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10
+- Click a flight point on the world map and choose "Track in PathGuide" to start the route and open the tracker.
+- Compact tracker: removed the round logo and added more space under the title.
+- New `/pg pins` command to list the flight points the addon sees on the open map.
+
 ## 0.1.9
 - Main window header uses the logo lettering instead of plain text.
 

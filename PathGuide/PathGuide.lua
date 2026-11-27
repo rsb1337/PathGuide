@@ -1107,12 +1107,8 @@ local function BuildTracker()
     end)
     tracker:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    local tlogo = tracker:CreateTexture(nil, "ARTWORK")
-    tlogo:SetTexture(ICON)
-    tlogo:SetSize(16, 16)
-    tlogo:SetPoint("TOPLEFT", 10, -5)
     tracker.title = FS(tracker, 11, C.dim, "LEFT")
-    tracker.title:SetPoint("LEFT", tlogo, "RIGHT", 5, 0)
+    tracker.title:SetPoint("TOPLEFT", 12, -7)
     tracker.title:SetText("PATH GUIDE")
     local x = MakeClose(tracker, function() BR:Stop() end)
     x:SetSize(16, 16)
@@ -1120,16 +1116,16 @@ local function BuildTracker()
     x.text:SetFont(FONT, 13, "")
 
     tracker.dest = FS(tracker, 14, C.text, "LEFT")
-    tracker.dest:SetPoint("TOPLEFT", 12, -24)
+    tracker.dest:SetPoint("TOPLEFT", 12, -29)
     tracker.dest:SetPoint("RIGHT", tracker, "RIGHT", -80, 0)
     tracker.dest:SetWordWrap(false)
     tracker.left = FS(tracker, 12, C.gold, "RIGHT")
-    tracker.left:SetPoint("TOPRIGHT", -12, -26)
+    tracker.left:SetPoint("TOPRIGHT", -12, -31)
 
     for i = 1, TR_ROWS do
         local r = CreateFrame("Frame", nil, tracker)
         r:SetHeight(18)
-        r:SetPoint("TOPLEFT", 8, -46 - (i - 1) * 18)
+        r:SetPoint("TOPLEFT", 8, -52 - (i - 1) * 18)
         r:SetPoint("RIGHT", tracker, "RIGHT", -8, 0)
         r.bg = r:CreateTexture(nil, "BACKGROUND")
         r.bg:SetAllPoints()
@@ -1181,7 +1177,7 @@ local function RefreshTracker()
             r:Hide()
         end
     end
-    tracker:SetHeight(52 + n * 18)
+    tracker:SetHeight(58 + n * 18)
 end
 
 ------------------------------------------------------------------------
@@ -1387,7 +1383,114 @@ local function Help()
     print("  |cffffff00/pg stop|r, |cffffff00/pg replan|r, |cffffff00/pg skip|r, |cffffff00/pg alt|r / |cffffff00/pg best|r, |cffffff00/pg route|r (print the steps)")
     print("  |cffffff00/pg known|r, |cffffff00/pg learn|r <zone>, |cffffff00/pg unlearn|r <zone>, |cffffff00/pg knowall|r")
     print("  |cffffff00/pg speed|r <yd/s>  - your walking speed (7 no mount, 11 with 60% mount)")
+    print("  |cffffff00/pg pins|r  - list the flight points on the open world map (you can click one to track it)")
     print("  |cffffff00/pg tracker|r, |cffffff00lock|r/|cffffff00unlock|r, |cffffff00reset|r, |cffffff00debug|r, |cffffff00taxi|r")
+end
+
+
+------------------------------------------------------------------------
+-- World map: click a flight point to track it
+------------------------------------------------------------------------
+
+local mapBtn
+local PIN_TEMPLATES = { "FlightPointPinTemplate", "TaxiNodePinTemplate" }
+
+local function PinNodeId(pin)
+    local name
+    local d = pin.taxiNodeData
+    if type(d) == "table" then name = d.name end
+    name = name or pin.name or pin.nodeName
+    if type(name) ~= "string" or name == "" then return nil, name end
+    local id = ALIAS[Norm(name)]
+    if id and NODES[id] and (not NODES[id].f or NODES[id].f == FACTION) then return id, name end
+    return nil, name
+end
+
+local function TrackNode(id)
+    local node = NODES[id]
+    for _, g in ipairs(DEST) do
+        for _, n in ipairs(g.nodes) do
+            if n == node then
+                db.hidden = false
+                Replan(g)
+                if RefreshUI then RefreshUI() end
+                return
+            end
+        end
+    end
+    say("No route target for " .. node.name .. ".")
+end
+
+local function ShowTrackButton(pin, id)
+    if not mapBtn then
+        mapBtn = MakeChip(UIParent, "Track in PathGuide", 150)
+        mapBtn:SetHeight(26)
+        mapBtn:SetFrameStrata("TOOLTIP")
+        mapBtn:SetActive(true)
+        mapBtn:Hide()
+        mapBtn:SetScript("OnClick", function(self)
+            local nid = self.nodeId
+            self:Hide()
+            if nid then TrackNode(nid) end
+        end)
+        mapBtn:SetScript("OnUpdate", function(self, el)
+            self.t = (self.t or 0) + el
+            if self.t > 5 and not (self.IsMouseOver and self:IsMouseOver()) then self:Hide() end
+        end)
+        if WorldMapFrame and WorldMapFrame.HookScript then
+            WorldMapFrame:HookScript("OnHide", function() if mapBtn then mapBtn:Hide() end end)
+        end
+    end
+    mapBtn.nodeId, mapBtn.t = id, 0
+    mapBtn:ClearAllPoints()
+    mapBtn:SetPoint("BOTTOM", pin, "TOP", 0, 8)
+    mapBtn:Show()
+end
+
+local function HookPin(pin)
+    if pin.pgHooked or not pin.HookScript then return end
+    pin.pgHooked = true
+    pin:HookScript("OnMouseUp", function(self, button)
+        if button ~= "LeftButton" then return end
+        local id = PinNodeId(self)
+        if id then ShowTrackButton(self, id) end
+    end)
+    pin:HookScript("OnEnter", function(self)
+        if PinNodeId(self) and GameTooltip and GameTooltip:IsShown() then
+            GameTooltip:AddLine("Click: Track in PathGuide", 0.98, 0.75, 0.14)
+            GameTooltip:Show()
+        end
+    end)
+end
+
+local function ScanMapPins(report)
+    if not (WorldMapFrame and WorldMapFrame.EnumeratePinsByTemplate) then
+        if report then say("World map pins are not available in this client.") end
+        return
+    end
+    local found = 0
+    for _, tpl in ipairs(PIN_TEMPLATES) do
+        local ok, iter = pcall(WorldMapFrame.EnumeratePinsByTemplate, WorldMapFrame, tpl)
+        if ok and iter then
+            for pin in iter do
+                found = found + 1
+                pcall(HookPin, pin)
+                if report then
+                    local id, name = PinNodeId(pin)
+                    say(string.format("pin %s: %s -> %s", tpl, tostring(name), id and NODES[id].name or "not recognized"))
+                end
+            end
+        end
+    end
+    if report then say(found .. " flight point pin(s) on this map.") end
+end
+
+local function StartMapHook()
+    if C_Timer and C_Timer.NewTicker then
+        C_Timer.NewTicker(0.5, function()
+            if WorldMapFrame and WorldMapFrame:IsShown() then pcall(ScanMapPins) end
+        end)
+    end
 end
 
 SLASH_PATHGUIDE1 = "/pg"
@@ -1406,6 +1509,7 @@ SlashCmdList["PATHGUIDE"] = function(msg)
         local g = FindDest(rest)
         if not g then say("Unknown place: " .. rest .. ". Open /pg to see the list.") return end
         Replan(g)
+    elseif cmd == "pins" then ScanMapPins(true)
     elseif cmd == "stop" or cmd == "clear" then BR:Stop()
     elseif cmd == "replan" then if route then Replan(route.group, false, route.sel) else say("No active route.") end
     elseif cmd == "alt" or cmd == "alternative" then
@@ -1503,6 +1607,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         charDB = db.chars[key]
         charDB.known = charDB.known or {}
         pcall(BuildMinimapButton)
+        pcall(StartMapHook)
         if db.route and db.route.dest then
             for _, g in ipairs(DEST) do
                 if g.label == db.route.dest then pcall(Replan, g, true, db.route.sel) end
