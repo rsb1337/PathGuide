@@ -453,6 +453,16 @@ local function StepText(s)
     end
 end
 
+-- Short text for the compact tracker: "Fly to Dustwallow Marsh".
+local KIND_VERB = { walk = "Walk", fly = "Fly", boat = "Boat", tram = "Tram" }
+local function ShortDest(s)
+    if s.kind == "tram" then return (s.b == "ift") and "Ironforge" or "Stormwind" end
+    return Lbl(s.b)
+end
+local function ShortText(s)
+    return KIND_VERB[s.kind] .. " to " .. ShortDest(s)
+end
+
 -- Sub line (grey): connections the flight makes on the way, with times.
 local function StepSub(s)
     if s.kind == "fly" and s.legs and #s.legs > 1 then
@@ -1029,10 +1039,8 @@ local function BuildTracker()
         r:SetPoint("RIGHT", tracker, "RIGHT", -8, 0)
         r.bg = r:CreateTexture(nil, "BACKGROUND")
         r.bg:SetAllPoints()
-        r.tag = FS(r, 9, C.dim, "LEFT")
-        r.tag:SetPoint("LEFT", 6, 0); r.tag:SetWidth(32)
         r.main = FS(r, 12, C.text, "LEFT")
-        r.main:SetPoint("LEFT", 40, 0)
+        r.main:SetPoint("LEFT", 8, 0)
         r.main:SetPoint("RIGHT", r, "RIGHT", -44, 0)
         r.main:SetWordWrap(false)
         r.time = FS(r, 11, C.dim, "RIGHT")
@@ -1055,24 +1063,24 @@ local function RefreshTracker()
         local s, r = route.steps[i], trows[i]
         if s and i <= n then
             local col = KIND_COLOR[s.kind]
-            r.tag:SetText(KIND_TAG[s.kind])
-            r.main:SetText(StepText(s))
             r.time:SetText(FmtTime(s.t))
             if i < route.cur then
-                r.tag:SetTextColor(C.mute[1], C.mute[2], C.mute[3])
+                r.main:SetText(ShortText(s))
                 r.main:SetTextColor(C.mute[1], C.mute[2], C.mute[3])
                 r.time:SetTextColor(C.mute[1], C.mute[2], C.mute[3])
                 r.bg:SetColorTexture(0, 0, 0, 0)
-            elseif i == route.cur then
-                r.tag:SetTextColor(col[1], col[2], col[3])
-                r.main:SetTextColor(1, 1, 1)
-                r.time:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
-                r.bg:SetColorTexture(1, 1, 1, 0.07)
             else
-                r.tag:SetTextColor(col[1], col[2], col[3])
-                r.main:SetTextColor(C.text[1], C.text[2], C.text[3])
-                r.time:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
-                r.bg:SetColorTexture(0, 0, 0, 0)
+                -- coloured verb + white destination
+                r.main:SetText(Hex(col) .. KIND_VERB[s.kind] .. "|r to " .. ShortDest(s))
+                if i == route.cur then
+                    r.main:SetTextColor(1, 1, 1)
+                    r.time:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+                    r.bg:SetColorTexture(1, 1, 1, 0.07)
+                else
+                    r.main:SetTextColor(C.text[1], C.text[2], C.text[3])
+                    r.time:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
+                    r.bg:SetColorTexture(0, 0, 0, 0)
+                end
             end
             r:Show()
         else
