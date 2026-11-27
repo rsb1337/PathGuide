@@ -338,7 +338,7 @@ local function IslandOK(u, v, d)
     return d <= ISLAND_WALK
 end
 
-local function Plan(destId, known, startW)
+local function Plan(destId, known, startW, banned)
     local dist, prev, done = { ["@"] = 0 }, {}, {}
     local startNode = { w = startW }
 
@@ -349,6 +349,7 @@ local function Plan(destId, known, startW)
     local function nodeOf(id) return id == "@" and startNode or NODES[id] end
 
     local function relax(u, v, cost, kind, extra)
+        if banned and kind ~= "walk" and banned[kind .. "|" .. u .. "|" .. v] then return end
         local nd = dist[u] + cost
         if not dist[v] or nd < dist[v] - 1e-9 then
             dist[v] = nd
@@ -484,52 +485,121 @@ end
 
 local route -- active route
 
-local function PlanBest(group, known, startW)
-    local bestSteps, bestTotal
-    for _, n in ipairs(group.nodes) do
-        local steps, total = Plan(n.id, known, startW)
-        if steps and (not bestTotal or total < bestTotal) then bestSteps, bestTotal = steps, total end
+local function Signature(steps)
+    local t = {}
+    for _, st in ipairs(steps) do
+        if st.kind ~= "walk" then tinsert(t, st.kind .. ":" .. st.a .. ">" .. st.b) end
     end
-    return bestSteps, bestTotal
+    return table.concat(t, "|")
 end
 
-local function Replan(group, quiet)
+-- Returns the fastest route and the fastest DIFFERENT route (different flights/boats).
+local function PlanOptions(group, known, startW)
+    local cands, best = {}, nil
+    for _, n in ipairs(group.nodes) do
+        local steps, total = Plan(n.id, known, startW)
+        if steps then
+            local c = { raw = steps, total = total, node = n }
+            tinsert(cands, c)
+            if not best or total < best.total then best = c end
+        end
+    end
+    if not best then return nil end
+
+    local function build(c)
+        local st = {}
+        for i, x in ipairs(c.raw) do st[i] = { kind = x.kind, a = x.a, b = x.b, t = x.t, label = x.label } end
+        if st[1] and st[1].kind == "walk" and st[1].t < 3 and #st > 1 then tremove(st, 1) end
+        st = MergeFlights(st)
+        return { steps = st, total = c.total, sig = Signature(st) }
+    end
+
+    local o1 = build(best)
+    local alts, seen = {}, { [o1.sig] = true }
+    local function consider(c)
+        local o = build(c)
+        if not seen[o.sig] then seen[o.sig] = true; tinsert(alts, o) end
+    end
+
+    -- ban edges and re-plan until the merged route is really different
+    local function explore(node, banned)
+        local ban = {}
+        for k in pairs(banned) do ban[k] = true end
+        for _ = 1, 6 do
+            local steps, total = Plan(node.id, known, startW, ban)
+            if not steps then return end
+            local c = { raw = steps, total = total, node = node }
+            local o = build(c)
+            if not seen[o.sig] then seen[o.sig] = true; tinsert(alts, o) return end
+            for _, x in ipairs(steps) do
+                if x.kind ~= "walk" then ban[x.kind .. "|" .. x.a .. "|" .. x.b] = true end
+            end
+        end
+    end
+
+    for _, c in ipairs(cands) do if c ~= best then consider(c) end end   -- other flight point of the zone
+    local all = {}
+    for _, x in ipairs(best.raw) do
+        if x.kind ~= "walk" then
+            local key = x.kind .. "|" .. x.a .. "|" .. x.b
+            all[key] = true
+            explore(best.node, { [key] = true })
+        end
+    end
+    if next(all) then explore(best.node, all) end   -- avoid every boat/flight/tram of the best route at once
+    -- drop silly alternatives (much slower than the best route)
+    for i = #alts, 1, -1 do
+        if alts[i].total > o1.total * 2.5 + 120 then tremove(alts, i) end
+    end
+    table.sort(alts, function(x, y) return x.total < y.total end)
+    return o1, alts[1]
+end
+
+local function SelectOption(i)
+    if not route or not route.opts[i] then return end
+    local o = route.opts[i]
+    route.sel, route.steps, route.total, route.cur = i, o.steps, o.total, 1
+    db.route = { dest = route.group.label, sel = i }
+    if RefreshUI then RefreshUI() end
+end
+BR.SelectOption = SelectOption
+
+local function Replan(group, quiet, sel)
     local inst, px, py = PlayerWorld()
     if not inst then say("Can't read your position here (maybe inside an instance).") return end
     local startW = { inst = inst, x = px, y = py }
-    local steps, total = PlanBest(group, charDB.known, startW)
-    if not steps then
+    local o1, o2 = PlanOptions(group, charDB.known, startW)
+    if not o1 then
         say("No route found to " .. group.label .. ".")
         return
     end
 
     local tip
-    local ideal, idealTotal = PlanBest(group, AllKnown(), startW)
-    if ideal and idealTotal < total - 30 then
+    local ideal = PlanOptions(group, AllKnown(), startW)
+    if ideal and ideal.total < o1.total - 30 then
         local missing, seen = {}, {}
-        for _, s in ipairs(ideal) do
-            if s.kind == "fly" then
-                for _, id in ipairs({ s.a, s.b }) do
-                    if id ~= "@" and not charDB.known[id] and not seen[id] then
-                        seen[id] = true; tinsert(missing, Place(id))
+        for _, st in ipairs(ideal.steps) do
+            if st.kind == "fly" then
+                for _, leg in ipairs(st.legs) do
+                    for _, id in ipairs({ leg.from, leg.to }) do
+                        if id ~= "@" and not charDB.known[id] and not seen[id] then
+                            seen[id] = true; tinsert(missing, Place(id))
+                        end
                     end
                 end
             end
         end
         if #missing > 0 then
-            tip = string.format("Unlock %s to cut this trip to ~%s.", table.concat(missing, ", "), FmtTime(idealTotal))
+            tip = string.format("Unlock %s to cut this trip to ~%s.", table.concat(missing, ", "), FmtTime(ideal.total))
         end
     end
 
-    if steps[1] and steps[1].kind == "walk" and steps[1].t < 3 and #steps > 1 then tremove(steps, 1) end
-    steps = MergeFlights(steps)
-
-    route = { group = group, steps = steps, cur = 1, total = total, tip = tip }
-    db.route = { dest = group.label }
+    route = { group = group, opts = { o1, o2 }, tip = tip }
+    SelectOption((sel == 2 and o2) and 2 or 1)
     if not quiet then
-        say(string.format("Route to %s: ~%s, %d step(s).", group.label, FmtTime(total), #steps))
+        say(string.format("Route to %s: best ~%s%s.", group.label, FmtTime(o1.total),
+            o2 and (", alternative ~" .. FmtTime(o2.total)) or ""))
     end
-    if RefreshUI then RefreshUI() end
 end
 
 local function Advance()
@@ -681,10 +751,11 @@ end
 -- Main window
 ------------------------------------------------------------------------
 
-local FRAME_W, FRAME_H = 440, 640
+local FRAME_W, FRAME_H = 440, 684
 local PAD = 20
-local LIST_ROWS, ROW_H = 7, 28
-local STEP_ROWS, STEP_H = 6, 32
+local LIST_ROWS, ROW_H = 6, 28
+local STEP_ROWS, STEP_H = 5, 32
+local CARD_H = 284
 
 local menu, lrows, srows = nil, {}, {}
 local listOffset, filterText = 0, ""
@@ -791,7 +862,7 @@ local function BuildMenu()
         lrows[i] = r
     end
     menu.listInfo = FS(menu, 10, C.mute, "LEFT")
-    menu.listInfo:SetPoint("TOPLEFT", PAD, top - LIST_ROWS * ROW_H - 6)
+    menu.listInfo:SetPoint("TOPLEFT", PAD, top - LIST_ROWS * ROW_H - 8)
     menu:SetScript("OnMouseWheel", function(_, delta)
         local maxOff = math.max(0, #Destinations() - LIST_ROWS)
         listOffset = math.min(maxOff, math.max(0, listOffset - delta))
@@ -799,31 +870,41 @@ local function BuildMenu()
     end)
 
     -- route card
-    local cardTop = top - LIST_ROWS * ROW_H - 28
+    local cardTop = top - LIST_ROWS * ROW_H - 30
+    local CW = FRAME_W - PAD * 2
     local card = CreateFrame("Frame", nil, menu, BT)
+    card:SetSize(CW, CARD_H)
     card:SetPoint("TOPLEFT", PAD, cardTop)
-    card:SetPoint("RIGHT", menu, "RIGHT", -PAD, 0)
-    card:SetHeight(44 + STEP_ROWS * STEP_H + 42)
     Flat(card, C.card, C.border, 0.95)
     menu.card = card
     local accent = card:CreateTexture(nil, "ARTWORK")
     accent:SetPoint("TOPLEFT", 1, -1); accent:SetPoint("BOTTOMLEFT", 1, 1); accent:SetWidth(3)
     accent:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
 
-    card.head = FS(card, 14, C.text, "LEFT")
-    card.head:SetPoint("TOPLEFT", 16, -12)
-    card.head:SetPoint("RIGHT", card, "RIGHT", -90, 0)
+    card.head = FS(card, 15, C.text, "LEFT")
+    card.head:SetPoint("TOPLEFT", 18, -12)
+    card.head:SetPoint("RIGHT", card, "RIGHT", -14, 0)
     card.head:SetWordWrap(false)
-    card.total = FS(card, 14, C.gold, "RIGHT")
-    card.total:SetPoint("TOPRIGHT", -14, -12)
+
+    -- Best route / Alternative route switch
+    local half = floor((CW - 18 - 12 - 6) / 2)
+    card.optBest = MakeChip(card, "Best route", half)
+    card.optBest:SetPoint("TOPLEFT", 18, -38)
+    card.optBest:SetScript("OnClick", function() SelectOption(1) end)
+    card.optAlt = MakeChip(card, "Alternative route", half)
+    card.optAlt:SetPoint("LEFT", card.optBest, "RIGHT", 6, 0)
+    card.optAlt:SetScript("OnClick", function() SelectOption(2) end)
+
     card.sub = FS(card, 11, C.dim, "LEFT")
-    card.sub:SetPoint("TOPLEFT", 16, -30)
+    card.sub:SetPoint("TOPLEFT", 18, -70)
+    card.sub:SetPoint("RIGHT", card, "RIGHT", -14, 0)
+    card.sub:SetWordWrap(false)
 
     for i = 1, STEP_ROWS do
         local r = CreateFrame("Frame", nil, card)
         r:SetHeight(STEP_H)
-        r:SetPoint("TOPLEFT", 8, -46 - (i - 1) * STEP_H)
-        r:SetPoint("RIGHT", card, "RIGHT", -8, 0)
+        r:SetPoint("TOPLEFT", 10, -90 - (i - 1) * STEP_H)
+        r:SetPoint("RIGHT", card, "RIGHT", -10, 0)
         r.bg = r:CreateTexture(nil, "BACKGROUND")
         r.bg:SetAllPoints()
         r.num = FS(r, 12, C.mute, "CENTER")
@@ -843,17 +924,18 @@ local function BuildMenu()
         srows[i] = r
     end
     card.tip = FS(card, 11, C.gold, "LEFT")
-    card.tip:SetPoint("BOTTOMLEFT", 16, 10)
+    card.tip:SetPoint("BOTTOMLEFT", 18, 12)
     card.tip:SetPoint("RIGHT", card, "RIGHT", -14, 0)
     card.tip:SetJustifyH("LEFT")
 
-    -- footer chips
+    -- footer: below the card, with its own breathing room
+    local footY = cardTop - CARD_H - 16
     local cancel = MakeChip(menu, "Cancel route", 100)
-    cancel:SetPoint("BOTTOMLEFT", PAD, 42)
+    cancel:SetPoint("TOPLEFT", PAD, footY)
     cancel:SetScript("OnClick", function() if route then BR:Stop() end end)
     local re = MakeChip(menu, "Re-plan", 80)
     re:SetPoint("LEFT", cancel, "RIGHT", 6, 0)
-    re:SetScript("OnClick", function() if route then Replan(route.group) end end)
+    re:SetScript("OnClick", function() if route then Replan(route.group, false, route.sel) end end)
     local scan = MakeChip(menu, "Scan flight map", 120)
     scan:SetPoint("LEFT", re, "RIGHT", 6, 0)
     scan:SetScript("OnClick", function()
@@ -870,7 +952,7 @@ local function BuildMenu()
 
     local dot = menu:CreateTexture(nil, "ARTWORK")
     dot:SetSize(7, 7)
-    dot:SetPoint("BOTTOMLEFT", PAD, 17)
+    dot:SetPoint("TOPLEFT", PAD, footY - 24 - 18)
     dot:SetColorTexture(0.2, 0.83, 0.6, 1)
     menu.ver = FS(menu, 11, C.dim, "LEFT")
     menu.ver:SetPoint("LEFT", dot, "RIGHT", 7, 0)
@@ -1046,19 +1128,38 @@ local function RefreshMenu()
 
     local card = menu.card
     if route then
+        local o1, o2 = route.opts[1], route.opts[2]
         card.head:SetText(route.group.label)
-        card.total:SetText("~" .. FmtTime(route.total))
-        card.sub:SetText(string.format("%d step%s  -  walking %d yd/s", #route.steps, #route.steps == 1 and "" or "s", db.walk))
+        card.optBest.text:SetText("Best route   " .. FmtTime(o1.total))
+        card.optBest:SetActive(route.sel == 1)
+        if o2 then
+            card.optAlt.text:SetText("Alternative route   " .. FmtTime(o2.total))
+            card.optAlt:SetActive(route.sel == 2)
+            card.optAlt:Show()
+        else
+            card.optAlt.text:SetText("Alternative route   -")
+            card.optAlt:SetActive(false)
+        end
+        local n = #route.steps
+        if route.sel == 2 then
+            local dt = o2.total - o1.total
+            local ds = #o2.steps - #o1.steps
+            local steps = ds == 0 and "same number of steps" or
+                (ds < 0 and (-ds .. " fewer step" .. (ds == -1 and "" or "s")) or (ds .. " more step" .. (ds == 1 and "" or "s")))
+            card.sub:SetText(string.format("+%s slower than the best route  -  %s", FmtTime(dt), steps))
+        else
+            card.sub:SetText(string.format("%d step%s  -  walking %d yd/s", n, n == 1 and "" or "s", db.walk))
+        end
         for i = 1, STEP_ROWS do
-            local s, r = route.steps[i], srows[i]
-            if s then
-                local col = KIND_COLOR[s.kind]
+            local st, r = route.steps[i], srows[i]
+            if st then
+                local col = KIND_COLOR[st.kind]
                 if i % 2 == 0 then r.bg:SetColorTexture(1, 1, 1, 0.03) else r.bg:SetColorTexture(1, 1, 1, 0.06) end
                 r.num:SetText(i)
-                r.tag:SetText(KIND_TAG[s.kind])
-                r.main:SetText(StepText(s))
-                r.time:SetText(FmtTime(s.t))
-                r.via:SetText(StepSub(s) or "")
+                r.tag:SetText(KIND_TAG[st.kind])
+                r.main:SetText(StepText(st))
+                r.time:SetText(FmtTime(st.t))
+                r.via:SetText(StepSub(st) or "")
                 local done = i < route.cur
                 local cur = i == route.cur
                 if done then
@@ -1070,7 +1171,8 @@ local function RefreshMenu()
                     r.main:SetTextColor(cur and 1 or C.text[1], cur and 1 or C.text[2], cur and 1 or C.text[3])
                     r.num:SetTextColor(cur and C.gold[1] or C.mute[1], cur and C.gold[2] or C.mute[2], cur and C.gold[3] or C.mute[3])
                 end
-                r.time:SetTextColor((cur and C.gold or C.dim)[1], (cur and C.gold or C.dim)[2], (cur and C.gold or C.dim)[3])
+                local tc = cur and C.gold or C.dim
+                r.time:SetTextColor(tc[1], tc[2], tc[3])
                 r:Show()
             else
                 r:Hide()
@@ -1079,7 +1181,10 @@ local function RefreshMenu()
         card.tip:SetText(route.tip or "")
     else
         card.head:SetText("Pick a destination above")
-        card.total:SetText("")
+        card.optBest.text:SetText("Best route")
+        card.optBest:SetActive(false)
+        card.optAlt.text:SetText("Alternative route")
+        card.optAlt:SetActive(false)
         card.sub:SetText("")
         for i = 1, STEP_ROWS do srows[i]:Hide() end
         card.tip:SetText("")
@@ -1177,7 +1282,7 @@ local function Help()
     say("Pick a destination and I find the fastest way (walk / fly / boat / tram). Commands (/br):")
     print("  |cffffff00/br|r  - open the window")
     print("  |cffffff00/br to|r <zone>  - plan a route, e.g. /br to winterspring")
-    print("  |cffffff00/br stop|r, |cffffff00/br replan|r, |cffffff00/br skip|r, |cffffff00/br route|r (print the steps)")
+    print("  |cffffff00/br stop|r, |cffffff00/br replan|r, |cffffff00/br skip|r, |cffffff00/br alt|r / |cffffff00/br best|r, |cffffff00/br route|r (print the steps)")
     print("  |cffffff00/br known|r, |cffffff00/br learn|r <zone>, |cffffff00/br unlearn|r <zone>, |cffffff00/br knowall|r")
     print("  |cffffff00/br speed|r <yd/s>  - your walking speed (7 no mount, 11 with 60% mount)")
     print("  |cffffff00/br tracker|r, |cffffff00lock|r/|cffffff00unlock|r, |cffffff00reset|r, |cffffff00debug|r, |cffffff00taxi|r")
@@ -1200,11 +1305,15 @@ SlashCmdList["BESTROUTE"] = function(msg)
         if not g then say("Unknown place: " .. rest .. ". Open /br to see the list.") return end
         Replan(g)
     elseif cmd == "stop" or cmd == "clear" then BR:Stop()
-    elseif cmd == "replan" then if route then Replan(route.group) else say("No active route.") end
+    elseif cmd == "replan" then if route then Replan(route.group, false, route.sel) else say("No active route.") end
+    elseif cmd == "alt" or cmd == "alternative" then
+        if not route then say("No active route.") elseif route.opts[2] then SelectOption(2) else say("No alternative route available.") end
+    elseif cmd == "best" then
+        if route then SelectOption(1) else say("No active route.") end
     elseif cmd == "skip" or cmd == "next" then Advance()
     elseif cmd == "route" or cmd == "steps" then
         if not route then say("No active route.") return end
-        say(string.format("Route to %s (~%s):", route.group.label, FmtTime(route.total)))
+        say(string.format("%s to %s (~%s):", route.sel == 2 and "Alternative route" or "Best route", route.group.label, FmtTime(route.total)))
         for i, st in ipairs(route.steps) do
             print(string.format("  %s%d. %s  (%s)", i == route.cur and "> " or "", i, StepText(st), FmtTime(st.t)))
             local sub = StepSub(st)
@@ -1292,7 +1401,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         pcall(BuildMinimapButton)
         if db.route and db.route.dest then
             for _, g in ipairs(DEST) do
-                if g.label == db.route.dest then pcall(Replan, g, true) end
+                if g.label == db.route.dest then pcall(Replan, g, true, db.route.sel) end
             end
         end
         RefreshUI()
