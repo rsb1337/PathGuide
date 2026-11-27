@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Best Route
-## Notes: Which way is the best path? Direction arrow + optimized waypoint route.
+## Notes: Travel planner: pick a destination and get the fastest mix of walking, flying, boats and the tram, using the flight points you have unlocked.
 ## Author: rsb
-## Version: 0.1.1
+## Version: 0.1.2
 ## SavedVariables: BestRouteDB
 BestRoute.lua
