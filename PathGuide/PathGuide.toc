@@ -2,7 +2,7 @@
 ## Title: Path Guide
 ## Notes: Travel planner for Alliance and Horde: pick a destination and get the fastest mix of walking, flying, boats, zeppelins and the tram, using the flight points you have unlocked.
 ## Author: rsb
-## Version: 0.1.13
+## Version: 0.1.14
 ## IconTexture: Interface\AddOns\PathGuide\icon
 ## SavedVariables: PathGuideDB
 PathGuide.lua

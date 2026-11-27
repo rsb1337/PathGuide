@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.14
+- Alt+Click anywhere on the open world map (zone or city) routes to that zone and opens the tracker. If the zone has no flight point, the closest one to the clicked spot is used.
+- Removed the flight point click detection and the `/pg pins` and `/pg focus` commands.
+
 ## 0.1.13
 - Shift+Click on a flight point in the world map starts the route right away (a plain click still shows the "Track in PathGuide" button).
 

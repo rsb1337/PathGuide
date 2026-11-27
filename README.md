@@ -11,6 +11,7 @@ Travel planner addon for **WoW Forever**, for **Alliance and Horde** (detected a
 - **Boats, zeppelins and tram** with average wait times.
 - **Per character**: each character keeps its own list of learned flight points, and the faction is detected automatically.
 - **Zone names, not village names**: Wetlands, Dustwallow Marsh, Darkshore. The village appears as a small hint.
+- **Alt+Click on the world map**: open any zone or city map and Alt+Click to route there and open the tracker.
 - **Compact tracker** ("Fly to Dustwallow Marsh", "Boat to Wetlands") and a main window with full detail.
 - Step progress detected automatically; right-click the tracker to skip a step.
 

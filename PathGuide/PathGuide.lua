@@ -1353,6 +1353,7 @@ local function BuildMinimapButton()
         GameTooltip:SetText("Path Guide")
         GameTooltip:AddLine("Click: where do you want to go?", 1, 1, 1)
         GameTooltip:AddLine("Drag: move button", 1, 1, 1)
+        GameTooltip:AddLine("Alt+Click on the world map: route to that zone", 0.98, 0.75, 0.14)
         GameTooltip:Show()
     end)
     mb:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1383,229 +1384,107 @@ local function Help()
     print("  |cffffff00/pg stop|r, |cffffff00/pg replan|r, |cffffff00/pg skip|r, |cffffff00/pg alt|r / |cffffff00/pg best|r, |cffffff00/pg route|r (print the steps)")
     print("  |cffffff00/pg known|r, |cffffff00/pg learn|r <zone>, |cffffff00/pg unlearn|r <zone>, |cffffff00/pg knowall|r")
     print("  |cffffff00/pg speed|r <yd/s>  - your walking speed (7 no mount, 11 with 60% mount)")
-    print("  |cffffff00/pg pins|r, |cffffff00/pg focus|r  - map debug (Shift+Click a flight point on the world map to track it)")
+    print("  |cffffff00Alt+Click|r anywhere on the open world map (zone or city) to route to it")
     print("  |cffffff00/pg tracker|r, |cffffff00lock|r/|cffffff00unlock|r, |cffffff00reset|r, |cffffff00debug|r, |cffffff00taxi|r")
 end
 
 
 ------------------------------------------------------------------------
--- World map: click a flight point to track it
+-- World map: Alt+Click anywhere on an open map to route to that zone / city
 ------------------------------------------------------------------------
 
-local mapBtn
-local PIN_TEMPLATES = { "FlightPointPinTemplate", "TaxiNodePinTemplate" }
-
-local function PinNodeId(pin)
-    local name
-    local d = pin.taxiNodeData
-    if type(d) == "table" then name = d.name end
-    name = name or pin.name or pin.nodeName
-    if type(name) ~= "string" or name == "" then return nil, name end
-    local id = ALIAS[Norm(name)]
-    if id and NODES[id] and (not NODES[id].f or NODES[id].f == FACTION) then return id, name end
-    return nil, name
+local function SameName(a, b)
+    return a and b and a:lower() == b:lower()
 end
 
-local function TrackNode(id)
-    local node = NODES[id]
+-- the destination group whose flight point sits in the zone (or city) shown on the map
+local function GroupForMapName(name)
     for _, g in ipairs(DEST) do
         for _, n in ipairs(g.nodes) do
-            if n == node then
-                db.hidden = false
-                Replan(g)
-                if RefreshUI then RefreshUI() end
-                return
+            if SameName(n.zone, name) or SameName(n.zone2, name) then return g, n end
+        end
+    end
+end
+
+-- no flight point in that zone: use the closest flight point to the spot that was clicked
+local function NearestGroup(mapID, nx, ny)
+    if not (mapID and nx and C_Map.GetWorldPosFromMapPos) then return end
+    local ok, inst, pos = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(nx, ny))
+    if not (ok and inst and pos) then return end
+    local px, py = pos:GetXY()
+    local best, bestD, bestN
+    for _, g in ipairs(DEST) do
+        for _, n in ipairs(g.nodes) do
+            local w = NodeWorld(n)
+            if w and w.inst == inst then
+                local d = Dist(px, py, w.x, w.y)
+                if not bestD or d < bestD then best, bestD, bestN = g, d, n end
             end
         end
     end
-    say("No route target for " .. node.name .. ".")
+    return best, bestN
 end
 
-local function ShowTrackButton(pin, id)
-    if not mapBtn then
-        mapBtn = MakeChip(UIParent, "Track in PathGuide", 150)
-        mapBtn:SetHeight(26)
-        mapBtn:SetFrameStrata("TOOLTIP")
-        mapBtn:SetActive(true)
-        mapBtn:Hide()
-        mapBtn:SetScript("OnClick", function(self)
-            local nid = self.nodeId
-            self:Hide()
-            if nid then TrackNode(nid) end
-        end)
-        mapBtn:SetScript("OnUpdate", function(self, el)
-            self.t = (self.t or 0) + el
-            if self.t > 5 and not (self.IsMouseOver and self:IsMouseOver()) then self:Hide() end
-        end)
-        if WorldMapFrame and WorldMapFrame.HookScript then
-            WorldMapFrame:HookScript("OnHide", function() if mapBtn then mapBtn:Hide() end end)
-        end
+local function MapCursor()
+    local sc = WorldMapFrame and WorldMapFrame.ScrollContainer
+    if sc and sc.GetNormalizedCursorPosition then
+        local ok, x, y = pcall(sc.GetNormalizedCursorPosition, sc)
+        if ok and x and x >= 0 and x <= 1 and y >= 0 and y <= 1 then return x, y end
     end
-    mapBtn.nodeId, mapBtn.t = id, 0
-    mapBtn:ClearAllPoints()
-    if pin and pin.GetObjectType and pin ~= WorldMapFrame then
-        mapBtn:SetPoint("BOTTOM", pin, "TOP", 0, 8)
-    else
-        local cx, cy = GetCursorPosition()
-        local sc = UIParent:GetEffectiveScale()
-        mapBtn:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", cx / sc, cy / sc + 12)
-    end
-    mapBtn:Show()
 end
 
-local function HookPin(pin)
-    if pin.pgHooked or not pin.HookScript then return end
-    pin.pgHooked = true
-    pin:HookScript("OnMouseUp", function(self, button)
-        if button ~= "LeftButton" then return end
-        local id = PinNodeId(self)
-        if not id then return end
-        if IsShiftKeyDown and IsShiftKeyDown() then
-            if mapBtn then mapBtn:Hide() end
-            TrackNode(id)
-        else
-            ShowTrackButton(self, id)
-        end
-    end)
-    pin:HookScript("OnEnter", function(self)
-        if PinNodeId(self) and GameTooltip and GameTooltip:IsShown() then
-            GameTooltip:AddLine("Shift+Click: Track in PathGuide", 0.98, 0.75, 0.14)
-            GameTooltip:Show()
-        end
-    end)
-end
-
-local function ScanMapPins(report)
-    if not (WorldMapFrame and WorldMapFrame.EnumeratePinsByTemplate) then
-        if report then say("World map pins are not available in this client.") end
+local function MapAltClick()
+    local mapID = WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
+    local info = mapID and C_Map.GetMapInfo(mapID)
+    if not info then return end
+    local nx, ny = MapCursor()
+    local g
+    if (info.mapType or 3) >= 3 then g = GroupForMapName(info.name) end
+    if g then
+        db.hidden = false
+        Replan(g)
+        if RefreshUI then RefreshUI() end
         return
     end
-    local found = 0
-    for _, tpl in ipairs(PIN_TEMPLATES) do
-        local ok, iter = pcall(WorldMapFrame.EnumeratePinsByTemplate, WorldMapFrame, tpl)
-        if ok and iter then
-            for pin in iter do
-                found = found + 1
-                pcall(HookPin, pin)
-                if report then
-                    local id, name = PinNodeId(pin)
-                    say(string.format("pin %s: %s -> %s", tpl, tostring(name), id and NODES[id].name or "not recognized"))
-                end
-            end
-        end
+    local ng, nn = NearestGroup(mapID, nx or 0.5, ny or 0.5)
+    if not ng then
+        say("Can't find a destination here. Open a zone or city map and Alt+Click again.")
+        return
     end
-    if report then say(found .. " flight point pin(s) on this map.") end
+    say("No flight point in " .. tostring(info.name) .. ": using the closest one, " .. nn.name .. ".")
+    db.hidden = false
+    Replan(ng)
+    if RefreshUI then RefreshUI() end
 end
 
--- Robust detection: what is under the mouse / what the tooltip says, plus a click watcher.
-local function MouseFrame()
-    local f
-    if GetMouseFoci then
-        local t = GetMouseFoci()
-        f = t and t[1]
-    elseif GetMouseFocus then
-        f = GetMouseFocus()
-    end
-    return f
+local function MapMouseOver()
+    local sc = WorldMapFrame.ScrollContainer
+    if sc and sc.IsMouseOver then return sc:IsMouseOver() end
+    return WorldMapFrame.IsMouseOver and WorldMapFrame:IsMouseOver()
 end
 
-local function CleanText(t)
-    if type(t) ~= "string" then return nil end
-    t = t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-    return t
-end
-
-local function TooltipFirstLine()
-    for _, tt in ipairs({ GameTooltip, _G.WorldMapTooltip }) do
-        if tt and tt.IsShown and tt:IsShown() then
-            local fs = _G[(tt:GetName() or "GameTooltip") .. "TextLeft1"]
-            local txt = fs and CleanText(fs:GetText())
-            if txt and txt ~= "" then return txt end
-        end
-    end
-    return nil
-end
-
-local function HoverNode()
-    local f = MouseFrame()
-    local id
-    if f then
-        id = PinNodeId(f)
-        if not id and f.GetParent then
-            local par = f:GetParent()
-            if par and par ~= WorldMapFrame then id = PinNodeId(par) end
-        end
-    end
-    if not id then
-        local txt = TooltipFirstLine()
-        if txt then
-            local cand = ALIAS[Norm(txt)]
-            if cand and NODES[cand] and (not NODES[cand].f or NODES[cand].f == FACTION) then id = cand end
-        end
-    end
-    return id, f
-end
-
-local downWas, downId, downFrame, downX, downY, downShift = false, nil, nil, 0, 0, false
-
+local downWas, downAlt, downX, downY = false, false, 0, 0
 local function WatchClick()
     if not (WorldMapFrame and WorldMapFrame:IsShown()) then downWas = false return end
     local down = IsMouseButtonDown and IsMouseButtonDown("LeftButton") or false
     if down and not downWas then
-        downId, downFrame = HoverNode()
+        downAlt = IsAltKeyDown and IsAltKeyDown() and MapMouseOver() or false
         downX, downY = GetCursorPosition()
-        downShift = IsShiftKeyDown and IsShiftKeyDown() or false
     elseif downWas and not down then
-        if downId then
+        if downAlt then
             local x, y = GetCursorPosition()
             if math.abs(x - downX) < 12 and math.abs(y - downY) < 12 then   -- a click, not a drag
-                if downShift then
-                    if mapBtn then mapBtn:Hide() end
-                    TrackNode(downId)                      -- Shift+Click: start the route right away
-                else
-                    ShowTrackButton(downFrame, downId)     -- plain click: show the button
-                end
+                MapAltClick()
             end
         end
-        downId = nil
+        downAlt = false
     end
     downWas = down
 end
 
 local function StartMapHook()
-    if C_Timer and C_Timer.NewTicker then
-        C_Timer.NewTicker(0.5, function()
-            if WorldMapFrame and WorldMapFrame:IsShown() then pcall(ScanMapPins) end
-        end)
-        C_Timer.NewTicker(0.05, function() pcall(WatchClick) end)
-    end
-end
-
--- /pg focus : hover a flight point within 3 seconds and see what the game reports
-local function DebugFocus()
-    say("Hover the flight point on the map now (3 seconds)...")
-    C_Timer.After(3, function()
-      local ok, err = pcall(function()
-        local f = MouseFrame()
-        local id = HoverNode()
-        say("frame under mouse: " .. tostring(f and f.GetName and f:GetName() or f and "(unnamed)") ..
-            "  type=" .. tostring(f and f.GetObjectType and f:GetObjectType()))
-        if f then
-            local keys = {}
-            for k, v in pairs(f) do
-                if type(k) == "string" and (type(v) ~= "table" or k == "taxiNodeData") then tinsert(keys, k) end
-                if #keys >= 14 then break end
-            end
-            say("fields: " .. table.concat(keys, ", "))
-            if f.taxiNodeData then say("taxiNodeData.name = " .. tostring(f.taxiNodeData.name)) end
-            local par = f.GetParent and f:GetParent()
-            say("parent: " .. tostring(par and par.GetName and par:GetName() or "(unnamed)"))
-        end
-        say("tooltip first line: " .. tostring(TooltipFirstLine() or "none"))
-        say("recognized node: " .. tostring(id and NODES[id].name or "none"))
-      end)
-      if not ok then say("focus error: " .. tostring(err)) end
-    end)
+    local f = CreateFrame("Frame")
+    f:SetScript("OnUpdate", function() pcall(WatchClick) end)
 end
 
 SLASH_PATHGUIDE1 = "/pg"
@@ -1624,8 +1503,6 @@ SlashCmdList["PATHGUIDE"] = function(msg)
         local g = FindDest(rest)
         if not g then say("Unknown place: " .. rest .. ". Open /pg to see the list.") return end
         Replan(g)
-    elseif cmd == "pins" then ScanMapPins(true)
-    elseif cmd == "focus" then DebugFocus()
     elseif cmd == "stop" or cmd == "clear" then BR:Stop()
     elseif cmd == "replan" then if route then Replan(route.group, false, route.sel) else say("No active route.") end
     elseif cmd == "alt" or cmd == "alternative" then
@@ -1730,7 +1607,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             end
         end
         RefreshUI()
-        say("loaded. Click the minimap button or type |cffffff00/pg|r.")
+        say("loaded. Click the minimap button, type |cffffff00/pg|r, or |cffffff00Alt+Click|r on the world map to route to a zone.")
     elseif event == "TAXIMAP_OPENED" then
         if charDB then
             ScanTaxi()
