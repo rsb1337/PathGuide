@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.9
+- Main window header uses the logo lettering instead of plain text.
+
 ## 0.1.8
 - New logo: eagle emblem on the minimap button, the main window, the compact tracker and the AddOns list.
 

@@ -893,9 +893,17 @@ local function BuildMenu()
     icon:SetSize(32, 32)
     icon:SetPoint("TOPLEFT", PAD, -16)
 
+    -- logo lettering instead of plain text (kept as a hidden title in case the image is missing)
     menu.title = FS(menu, 22, C.text, "LEFT")
     menu.title:SetPoint("LEFT", icon, "RIGHT", 10, 0)
     menu.title:SetText("Path Guide")
+    menu.title:Hide()
+    local wm = menu:CreateTexture(nil, "ARTWORK")
+    wm:SetTexture("Interface\\AddOns\\PathGuide\\wordmark")
+    wm:SetSize(150, 35)
+    wm:SetTexCoord(0, 1, 0, 59 / 64)
+    wm:SetPoint("LEFT", icon, "RIGHT", 8, 0)
+    menu.wordmark = wm
 
     menu.summary = FS(menu, 12, C.dim, "LEFT")
     menu.summary:SetPoint("TOPLEFT", PAD, -56)
