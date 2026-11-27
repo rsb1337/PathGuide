@@ -1383,7 +1383,7 @@ local function Help()
     print("  |cffffff00/pg stop|r, |cffffff00/pg replan|r, |cffffff00/pg skip|r, |cffffff00/pg alt|r / |cffffff00/pg best|r, |cffffff00/pg route|r (print the steps)")
     print("  |cffffff00/pg known|r, |cffffff00/pg learn|r <zone>, |cffffff00/pg unlearn|r <zone>, |cffffff00/pg knowall|r")
     print("  |cffffff00/pg speed|r <yd/s>  - your walking speed (7 no mount, 11 with 60% mount)")
-    print("  |cffffff00/pg pins|r, |cffffff00/pg focus|r  - map debug (click a flight point on the world map to track it)")
+    print("  |cffffff00/pg pins|r, |cffffff00/pg focus|r  - map debug (Shift+Click a flight point on the world map to track it)")
     print("  |cffffff00/pg tracker|r, |cffffff00lock|r/|cffffff00unlock|r, |cffffff00reset|r, |cffffff00debug|r, |cffffff00taxi|r")
 end
 
@@ -1459,11 +1459,17 @@ local function HookPin(pin)
     pin:HookScript("OnMouseUp", function(self, button)
         if button ~= "LeftButton" then return end
         local id = PinNodeId(self)
-        if id then ShowTrackButton(self, id) end
+        if not id then return end
+        if IsShiftKeyDown and IsShiftKeyDown() then
+            if mapBtn then mapBtn:Hide() end
+            TrackNode(id)
+        else
+            ShowTrackButton(self, id)
+        end
     end)
     pin:HookScript("OnEnter", function(self)
         if PinNodeId(self) and GameTooltip and GameTooltip:IsShown() then
-            GameTooltip:AddLine("Click: Track in PathGuide", 0.98, 0.75, 0.14)
+            GameTooltip:AddLine("Shift+Click: Track in PathGuide", 0.98, 0.75, 0.14)
             GameTooltip:Show()
         end
     end)
@@ -1540,7 +1546,7 @@ local function HoverNode()
     return id, f
 end
 
-local downWas, downId, downFrame, downX, downY = false, nil, nil, 0, 0
+local downWas, downId, downFrame, downX, downY, downShift = false, nil, nil, 0, 0, false
 
 local function WatchClick()
     if not (WorldMapFrame and WorldMapFrame:IsShown()) then downWas = false return end
@@ -1548,11 +1554,17 @@ local function WatchClick()
     if down and not downWas then
         downId, downFrame = HoverNode()
         downX, downY = GetCursorPosition()
+        downShift = IsShiftKeyDown and IsShiftKeyDown() or false
     elseif downWas and not down then
         if downId then
             local x, y = GetCursorPosition()
             if math.abs(x - downX) < 12 and math.abs(y - downY) < 12 then   -- a click, not a drag
-                ShowTrackButton(downFrame, downId)
+                if downShift then
+                    if mapBtn then mapBtn:Hide() end
+                    TrackNode(downId)                      -- Shift+Click: start the route right away
+                else
+                    ShowTrackButton(downFrame, downId)     -- plain click: show the button
+                end
             end
         end
         downId = nil

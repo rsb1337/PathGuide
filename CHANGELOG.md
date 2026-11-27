@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.13
+- Shift+Click on a flight point in the world map starts the route right away (a plain click still shows the "Track in PathGuide" button).
+
 ## 0.1.12
 - Fixed a Lua error in `/pg focus` when no tooltip was shown.
 
