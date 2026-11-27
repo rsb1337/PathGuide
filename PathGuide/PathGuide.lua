@@ -518,7 +518,7 @@ local function Place(id)
     return n.label
 end
 
-local KIND_TAG = { walk = "WALK", fly = "FLY", boat = "BOAT", tram = "TRAM", zep = "ZEP" }
+local KIND_TAG = { walk = "WALK", fly = "FLY", boat = "BOAT", tram = "TRAM", zep = "ZEP", hearth = "HOME" }
 
 local function StepText(s)
     if s.kind == "walk" then return "Walk to " .. Place(s.b)
@@ -527,6 +527,7 @@ local function StepText(s)
         if a == b then a, b = NODES[s.a].name, NODES[s.b].name end   -- same zone: show the villages
         return "Fly: " .. a .. " > " .. b
     elseif s.kind == "boat" then return "Boat: " .. Lbl(s.a) .. " > " .. Lbl(s.b)
+    elseif s.kind == "hearth" then return "Hearthstone: " .. Lbl(s.b)
     elseif s.kind == "zep" then return "Zeppelin: " .. (NODES[s.a].short or Lbl(s.a)) .. " > " .. (NODES[s.b].short or Lbl(s.b))
     else
         local from, to = "Stormwind", "Ironforge"
@@ -536,7 +537,7 @@ local function StepText(s)
 end
 
 -- Short text for the compact tracker: "Fly to Dustwallow Marsh".
-local KIND_VERB = { walk = "Walk", fly = "Fly", boat = "Boat", tram = "Tram", zep = "Zeppelin" }
+local KIND_VERB = { walk = "Walk", fly = "Fly", boat = "Boat", tram = "Tram", zep = "Zeppelin", hearth = "Hearth" }
 local function ShortDest(s)
     if s.kind == "tram" then return (s.b == "ift") and "Ironforge" or "Stormwind" end
     return NODES[s.b].short or Lbl(s.b)
@@ -547,6 +548,10 @@ end
 
 -- Sub line (grey): connections the flight makes on the way, with times.
 local function StepSub(s)
+    if s.kind == "hearth" then
+        if s.wait and s.wait > 1 then return "Hearthstone on cooldown  -  ready in " .. FmtTime(s.wait) end
+        return "Hearthstone ready"
+    end
     if s.kind == "fly" and s.legs and #s.legs > 1 then
         local via, times = {}, {}
         for i, leg in ipairs(s.legs) do
@@ -647,6 +652,112 @@ local function PlanOptions(group, known, startW)
     return o1, alts[1]
 end
 
+
+------------------------------------------------------------------------
+-- Hearthstone: where it is bound, whether it is ready, and the "Hearthstone route"
+------------------------------------------------------------------------
+
+local HS_ITEM, HS_CAST = 6948, 15   -- item id; seconds for the cast + loading screen
+
+-- Inns that are not flight points (zone map coords, approximate).
+local INNS = {
+    ["goldshire"] = { "Elwynn Forest", 43.8, 65.9 }, ["kharanos"] = { "Dun Morogh", 47.3, 52.5 },
+    ["dolanaar"] = { "Teldrassil", 55.7, 59.7 }, ["razor hill"] = { "Durotar", 51.5, 41.5 },
+    ["sen'jin village"] = { "Durotar", 56.3, 73.3 }, ["brill"] = { "Tirisfal Glades", 59.0, 51.9 },
+    ["bloodhoof village"] = { "Mulgore", 47.0, 57.2 }, ["darnassus"] = { "Darnassus", 67.2, 15.2 },
+}
+
+local function ResolveBind(text)
+    local key = Norm(text)
+    local w
+    for _, n in ipairs(ACTIVE) do
+        if n.fp and (Norm(n.name) == key or Norm(n.label) == key) then w = NodeWorld(n) break end
+    end
+    if not w then
+        for _, n in ipairs(ACTIVE) do
+            if n.fp and ((n.zone and Norm(n.zone) == key) or (n.zone2 and Norm(n.zone2) == key)) then w = NodeWorld(n) break end
+        end
+    end
+    if not w and INNS[key] then
+        local i = INNS[key]
+        w = NodeWorld({ zone = i[1], x = i[2], y = i[3] })
+    end
+    return w
+end
+
+local function SetHearthNode()
+    local b = charDB and charDB.bind
+    if b and b.inst then
+        NODES.hs = { id = "hs", name = b.name, label = b.name, short = b.name, w = { inst = b.inst, x = b.x, y = b.y } }
+    else
+        NODES.hs = nil
+    end
+end
+
+-- Reads GetBindLocation(): a changed text means the player just bound somewhere new.
+local function UpdateBind(manual)
+    if not (charDB and GetBindLocation) then return end
+    local text = GetBindLocation()
+    if not text or text == "" then return end
+    local inst, px, py = PlayerWorld()
+    if manual then
+        if not inst then say("Can't read your position here.") return end
+        charDB.bind = { name = text, inst = inst, x = px, y = py }
+        charDB.bindText = text
+        SetHearthNode()
+        say("Hearthstone location saved: " .. text .. ".")
+        return
+    end
+    if charDB.bindText == text then return end
+    local old = charDB.bindText
+    charDB.bindText = text
+    if old and inst then
+        charDB.bind = { name = text, inst = inst, x = px, y = py }
+        say("Hearthstone set to " .. text .. ".")
+    else
+        local w = ResolveBind(text)
+        if w then
+            charDB.bind = { name = text, inst = w.inst, x = w.x, y = w.y }
+        else
+            charDB.bind = nil
+            say("Your Hearthstone is set to " .. text .. ", but I don't know where that is. Stand at your inn and type |cffffff00/pg bind|r.")
+        end
+    end
+    SetHearthNode()
+end
+
+local function HearthState()
+    if GetItemCount and GetItemCount(HS_ITEM) == 0 then return false, 0, "No Hearthstone in your bags." end
+    if not NODES.hs then return false, 0, "Hearthstone location unknown - stand at your inn and type /pg bind." end
+    local start, dur
+    if C_Container and C_Container.GetItemCooldown then start, dur = C_Container.GetItemCooldown(HS_ITEM)
+    elseif GetItemCooldown then start, dur = GetItemCooldown(HS_ITEM) end
+    local cd = 0
+    if start and dur and start > 0 and dur > 1.5 then cd = math.max(0, start + dur - GetTime()) end
+    return true, cd
+end
+
+-- Hearth first, then the best route from the bind point.
+local function PlanHearth(group, known)
+    local ok, cd, reason = HearthState()
+    if not ok then return nil, reason end
+    local hw = NODES.hs.w
+    local startW = { inst = hw.inst, x = hw.x, y = hw.y }
+    local best
+    for _, n in ipairs(group.nodes) do
+        local steps, total = Plan(n.id, known, startW)
+        if steps and (not best or total < best.total) then best = { raw = steps, total = total } end
+    end
+    if not best then return nil, "No route from your Hearthstone location." end
+    local st = {}
+    for i, x in ipairs(best.raw) do st[i] = { kind = x.kind, a = x.a, b = x.b, t = x.t, label = x.label } end
+    if st[1] and st[1].kind == "walk" and st[1].t < 3 and #st > 1 then tremove(st, 1) end
+    st = MergeFlights(st)
+    local cost = HS_CAST + cd
+    tinsert(st, 1, { kind = "hearth", a = "@", b = "hs", t = cost, wait = cd })
+    return { steps = st, total = best.total + cost, sig = Signature(st), hearth = true }
+end
+
 local function SelectOption(i)
     if not route or not route.opts[i] then return end
     local o = route.opts[i]
@@ -660,11 +771,13 @@ local function Replan(group, quiet, sel)
     local inst, px, py = PlayerWorld()
     if not inst then say("Can't read your position here (maybe inside an instance).") return end
     local startW = { inst = inst, x = px, y = py }
+    pcall(UpdateBind)
     local o1, o2 = PlanOptions(group, charDB.known, startW)
     if not o1 then
         say("No route found to " .. group.label .. ".")
         return
     end
+    local o3, hsReason = PlanHearth(group, charDB.known)
 
     local tip
     local ideal = PlanOptions(group, AllKnown(), startW)
@@ -686,11 +799,12 @@ local function Replan(group, quiet, sel)
         end
     end
 
-    route = { group = group, opts = { o1, o2 }, tip = tip }
-    SelectOption((sel == 2 and o2) and 2 or 1)
+    route = { group = group, opts = { o1, o2, o3 }, tip = tip, hsReason = hsReason }
+    SelectOption((sel and route.opts[sel]) and sel or 1)
     if not quiet then
-        say(string.format("Route to %s: best ~%s%s.", group.label, FmtTime(o1.total),
-            o2 and (", alternative ~" .. FmtTime(o2.total)) or ""))
+        say(string.format("Route to %s: best ~%s%s%s.", group.label, FmtTime(o1.total),
+            o2 and (", alternative ~" .. FmtTime(o2.total)) or "",
+            o3 and (", hearthstone ~" .. FmtTime(o3.total)) or ""))
     end
 end
 
@@ -741,7 +855,7 @@ local function CheckProgress()
     local radius
     if st.kind == "walk" then radius = bn.dock and 120 or 50
     elseif st.kind == "fly" then radius = 60
-    elseif st.kind == "boat" or st.kind == "zep" then radius = 150
+    elseif st.kind == "boat" or st.kind == "zep" or st.kind == "hearth" then radius = 150
     else radius = 100 end
     if Dist(px, py, bw.x, bw.y) <= radius then Advance() end
 end
@@ -768,7 +882,7 @@ local C = {
     purple = { 0.486, 0.227, 0.929 },
     blue   = { 0.400, 0.600, 1.000 },
 }
-local KIND_COLOR = { walk = C.green, fly = C.blue, boat = C.gold, tram = C.purple, zep = C.purple }
+local KIND_COLOR = { walk = C.green, fly = C.blue, boat = C.gold, tram = C.purple, zep = C.purple, hearth = C.red }
 
 local function PixelSize(f)
     local h
@@ -987,13 +1101,27 @@ local function BuildMenu()
     card.head:SetWordWrap(false)
 
     -- Best route / Alternative route switch
-    local half = floor((CW - 18 - 12 - 6) / 2)
-    card.optBest = MakeChip(card, "Best route", half)
+    local third = floor((CW - 18 - 12 - 12) / 3)
+    card.optBest = MakeChip(card, "Best route", third)
     card.optBest:SetPoint("TOPLEFT", 18, -38)
     card.optBest:SetScript("OnClick", function() SelectOption(1) end)
-    card.optAlt = MakeChip(card, "Alternative route", half)
+    card.optAlt = MakeChip(card, "Alternative", third)
     card.optAlt:SetPoint("LEFT", card.optBest, "RIGHT", 6, 0)
     card.optAlt:SetScript("OnClick", function() SelectOption(2) end)
+    card.optHs = MakeChip(card, "Hearthstone", third)
+    card.optHs:SetPoint("LEFT", card.optAlt, "RIGHT", 6, 0)
+    card.optHs:SetScript("OnClick", function() SelectOption(3) end)
+    card.optHs:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Hearthstone route", 0.98, 0.75, 0.14)
+        if route and route.opts[3] then
+            GameTooltip:AddLine("Use your Hearthstone first, then travel from where it is bound.", 1, 1, 1, true)
+        else
+            GameTooltip:AddLine((route and route.hsReason) or "Pick a destination first.", 1, 1, 1, true)
+        end
+        GameTooltip:Show()
+    end)
+    card.optHs:HookScript("OnLeave", function() GameTooltip:Hide() end)
 
     card.sub = FS(card, 11, C.dim, "LEFT")
     card.sub:SetPoint("TOPLEFT", 18, -70)
@@ -1226,20 +1354,35 @@ local function RefreshMenu()
 
     local card = menu.card
     if route then
-        local o1, o2 = route.opts[1], route.opts[2]
+        local o1, o2, o3 = route.opts[1], route.opts[2], route.opts[3]
         card.head:SetText(route.group.label)
-        card.optBest.text:SetText("Best route   " .. FmtTime(o1.total))
+        local fastest = o1.total
+        if o2 and o2.total < fastest then fastest = o2.total end
+        if o3 and o3.total < fastest then fastest = o3.total end
+        local function T(o) return (o.total <= fastest + 0.5 and Hex(C.gold) or "") .. FmtTime(o.total) .. (o.total <= fastest + 0.5 and "|r" or "") end
+        card.optBest.text:SetText("Best route  " .. T(o1))
         card.optBest:SetActive(route.sel == 1)
         if o2 then
-            card.optAlt.text:SetText("Alternative route   " .. FmtTime(o2.total))
+            card.optAlt.text:SetText("Alternative  " .. T(o2))
             card.optAlt:SetActive(route.sel == 2)
-            card.optAlt:Show()
         else
-            card.optAlt.text:SetText("Alternative route   -")
+            card.optAlt.text:SetText("Alternative  -")
             card.optAlt:SetActive(false)
         end
+        if o3 then
+            card.optHs.text:SetText("Hearthstone  " .. T(o3))
+            card.optHs:SetActive(route.sel == 3)
+        else
+            card.optHs.text:SetText("Hearthstone  -")
+            card.optHs:SetActive(false)
+        end
         local n = #route.steps
-        if route.sel == 2 then
+        if route.sel == 3 then
+            local dt = o3.total - o1.total
+            card.sub:SetText(string.format("Hearth to %s first  -  %s%s than the best route%s",
+                NODES.hs and NODES.hs.name or "?", dt < 0 and "" or "+", FmtTime(math.abs(dt)) .. (dt < 0 and " faster" or " slower"),
+                o3.total <= fastest + 0.5 and "  -  fastest" or ""))
+        elseif route.sel == 2 then
             local dt = o2.total - o1.total
             local ds = #o2.steps - #o1.steps
             local steps = ds == 0 and "same number of steps" or
@@ -1281,8 +1424,10 @@ local function RefreshMenu()
         card.head:SetText("Pick a destination above")
         card.optBest.text:SetText("Best route")
         card.optBest:SetActive(false)
-        card.optAlt.text:SetText("Alternative route")
+        card.optAlt.text:SetText("Alternative")
         card.optAlt:SetActive(false)
+        card.optHs.text:SetText("Hearthstone")
+        card.optHs:SetActive(false)
         card.sub:SetText("")
         for i = 1, STEP_ROWS do srows[i]:Hide() end
         card.tip:SetText("")
@@ -1381,6 +1526,7 @@ local function Help()
     say("Pick a destination and I find the fastest way (walk / fly / boat / zeppelin / tram). Commands (/pg):")
     print("  |cffffff00/pg|r  - open the window")
     print("  |cffffff00/pg to|r <zone>  - plan a route, e.g. /pg to winterspring")
+    print("  |cffffff00/pg hearth|r  - Hearthstone route;  |cffffff00/pg bind|r  - save where your Hearthstone is (stand at your inn)")
     print("  |cffffff00/pg stop|r, |cffffff00/pg replan|r, |cffffff00/pg skip|r, |cffffff00/pg alt|r / |cffffff00/pg best|r, |cffffff00/pg route|r (print the steps)")
     print("  |cffffff00/pg known|r, |cffffff00/pg learn|r <zone>, |cffffff00/pg unlearn|r <zone>, |cffffff00/pg knowall|r")
     print("  |cffffff00/pg speed|r <yd/s>  - your walking speed (7 no mount, 11 with 60% mount)")
@@ -1507,12 +1653,21 @@ SlashCmdList["PATHGUIDE"] = function(msg)
     elseif cmd == "replan" then if route then Replan(route.group, false, route.sel) else say("No active route.") end
     elseif cmd == "alt" or cmd == "alternative" then
         if not route then say("No active route.") elseif route.opts[2] then SelectOption(2) else say("No alternative route available.") end
+    elseif cmd == "hearth" or cmd == "hs" then
+        if route and route.opts[3] then SelectOption(3)
+        elseif route then say(route.hsReason or "No Hearthstone route available.")
+        else
+            pcall(UpdateBind)
+            local ok, cd, reason = HearthState()
+            say(ok and string.format("Hearthstone bound to %s, %s.", NODES.hs.name, cd > 1 and ("ready in " .. FmtTime(cd)) or "ready") or reason)
+        end
+    elseif cmd == "bind" then UpdateBind(true)
     elseif cmd == "best" then
         if route then SelectOption(1) else say("No active route.") end
     elseif cmd == "skip" or cmd == "next" then Advance()
     elseif cmd == "route" or cmd == "steps" then
         if not route then say("No active route.") return end
-        say(string.format("%s to %s (~%s):", route.sel == 2 and "Alternative route" or "Best route", route.group.label, FmtTime(route.total)))
+        say(string.format("%s to %s (~%s):", route.sel == 3 and "Hearthstone route" or (route.sel == 2 and "Alternative route" or "Best route"), route.group.label, FmtTime(route.total)))
         for i, st in ipairs(route.steps) do
             print(string.format("  %s%d. %s  (%s)", i == route.cur and "> " or "", i, StepText(st), FmtTime(st.t)))
             local sub = StepSub(st)
@@ -1569,6 +1724,8 @@ ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:RegisterEvent("TAXIMAP_OPENED")
 ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+ev:RegisterEvent("CHAT_MSG_SYSTEM")
+pcall(ev.RegisterEvent, ev, "HEARTHSTONE_BOUND")
 local acc = 0
 ev:SetScript("OnUpdate", function(_, elapsed)
     acc = acc + elapsed
@@ -1601,6 +1758,8 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         charDB.known = charDB.known or {}
         pcall(BuildMinimapButton)
         pcall(StartMapHook)
+        pcall(UpdateBind)
+        pcall(SetHearthNode)
         if db.route and db.route.dest then
             for _, g in ipairs(DEST) do
                 if g.label == db.route.dest then pcall(Replan, g, true, db.route.sel) end
@@ -1615,5 +1774,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         end
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         RefreshUI()
+    elseif event == "CHAT_MSG_SYSTEM" or event == "HEARTHSTONE_BOUND" then
+        if charDB and C_Timer then C_Timer.After(1.5, function() pcall(UpdateBind) end) end
     end
 end)

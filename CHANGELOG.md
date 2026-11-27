@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.15
+- Hearthstone route: a third option next to Best route and Alternative. The addon reads where your Hearthstone is bound and its cooldown, uses it as the first step and plans the rest from there. The quickest of the three options is highlighted.
+- If the Hearthstone is on cooldown, its remaining time is added to the route; the option is unavailable if you have no Hearthstone or the bind location is unknown.
+- New commands: `/pg hearth` (select the Hearthstone route) and `/pg bind` (save your position as the Hearthstone location, for inns the addon can't place by itself).
+
 ## 0.1.14
 - Alt+Click anywhere on the open world map (zone or city) routes to that zone and opens the tracker. If the zone has no flight point, the closest one to the clicked spot is used.
 - Removed the flight point click detection and the `/pg pins` and `/pg focus` commands.
