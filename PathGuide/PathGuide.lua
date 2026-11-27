@@ -1517,6 +1517,7 @@ local function TooltipFirstLine()
             if txt and txt ~= "" then return txt end
         end
     end
+    return nil
 end
 
 local function HoverNode()
@@ -1572,6 +1573,7 @@ end
 local function DebugFocus()
     say("Hover the flight point on the map now (3 seconds)...")
     C_Timer.After(3, function()
+      local ok, err = pcall(function()
         local f = MouseFrame()
         local id = HoverNode()
         say("frame under mouse: " .. tostring(f and f.GetName and f:GetName() or f and "(unnamed)") ..
@@ -1587,8 +1589,10 @@ local function DebugFocus()
             local par = f.GetParent and f:GetParent()
             say("parent: " .. tostring(par and par.GetName and par:GetName() or "(unnamed)"))
         end
-        say("tooltip first line: " .. tostring(TooltipFirstLine()))
+        say("tooltip first line: " .. tostring(TooltipFirstLine() or "none"))
         say("recognized node: " .. tostring(id and NODES[id].name or "none"))
+      end)
+      if not ok then say("focus error: " .. tostring(err)) end
     end)
 end
 

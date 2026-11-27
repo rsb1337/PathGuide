@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.12
+- Fixed a Lua error in `/pg focus` when no tooltip was shown.
+
 ## 0.1.11
 - World map: the flight point under the mouse is now detected from the tooltip and the hovered frame, so the "Track in PathGuide" click works with any map icon type.
 - New `/pg focus` command to see what the game reports under the mouse.
