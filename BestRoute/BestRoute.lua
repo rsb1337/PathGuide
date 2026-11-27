@@ -18,11 +18,12 @@ local function say(msg) print(PREFIX .. msg) end
 
 local DEFAULTS = {
     scale = 1, locked = false, arrive = 12, auto = true, hidden = false,
-    point = "CENTER", relPoint = "CENTER", x = 0, y = 180,
+    point = "CENTER", relPoint = "CENTER", x = 0, y = 180, mmAngle = 225,
     waypoints = {},
 }
 
 local db
+local RefreshMenu -- defined below
 
 ------------------------------------------------------------------------
 -- Coordinates
@@ -360,12 +361,306 @@ end)
 function BR:Refresh()
     if not db then return end
     UpdateArrow()
+    if RefreshMenu then RefreshMenu() end
 end
 
 local function ApplyFrameSettings()
     frame:SetScale(db.scale)
     frame:ClearAllPoints()
     frame:SetPoint(db.point, UIParent, db.relPoint, db.x, db.y)
+end
+
+------------------------------------------------------------------------
+-- Menu window
+------------------------------------------------------------------------
+
+local ROWS, ROW_H = 8, 24
+local menu, rows = nil, {}
+local scrollOffset = 0
+
+local function CurrentMapID()
+    if WorldMapFrame and WorldMapFrame:IsShown() and WorldMapFrame.GetMapID then
+        local id = WorldMapFrame:GetMapID()
+        if id then return id end
+    end
+    return C_Map.GetBestMapForUnit("player")
+end
+
+local function MakeButton(parent, text, w, h)
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(w, h or 22)
+    b:SetText(text)
+    return b
+end
+
+local function MakeEdit(parent, w, name)
+    local e = CreateFrame("EditBox", name, parent, "InputBoxTemplate")
+    e:SetSize(w, 20)
+    e:SetAutoFocus(false)
+    e:SetMaxLetters(24)
+    e:SetScript("OnEscapePressed", e.ClearFocus)
+    return e
+end
+
+local function MakeCheck(parent, name, label, get, set)
+    local c = CreateFrame("CheckButton", name, parent, "UICheckButtonTemplate")
+    c:SetSize(24, 24)
+    local t = _G[name .. "Text"]
+    if t then t:SetText(label) end
+    c:SetScript("OnClick", function(self) set(self:GetChecked() and true or false) end)
+    c.sync = function() c:SetChecked(get()) end
+    return c
+end
+
+local function DoAdd()
+    local ex, ey, en = menu.ebX, menu.ebY, menu.ebName
+    local x, y = tonumber(ex:GetText()), tonumber(ey:GetText())
+    if not x or not y then say("Type X and Y (e.g. 45.2 and 60.1).") return end
+    if x > 1 or y > 1 then x, y = x / 100, y / 100 end
+    if x > 1 or y > 1 then say("Coordinates must be 0-100.") return end
+    local mapID = CurrentMapID()
+    if not mapID then say("Can't tell which zone this is.") return end
+    BR:Add(mapID, x, y, en:GetText())
+    ex:SetText(""); ey:SetText(""); en:SetText("")
+    ex:ClearFocus(); ey:ClearFocus(); en:ClearFocus()
+end
+
+local function BuildMenu()
+    menu = CreateFrame("Frame", "BestRouteMenu", UIParent, "BackdropTemplate")
+    menu:SetSize(300, 372)
+    menu:SetPoint("CENTER", UIParent, "CENTER", -250, 0)
+    menu:SetFrameStrata("DIALOG")
+    menu:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    menu:SetBackdropColor(0.05, 0.07, 0.10, 0.96)
+    menu:SetBackdropBorderColor(0.2, 0.8, 1, 1)
+    menu:SetMovable(true)
+    menu:SetClampedToScreen(true)
+    menu:EnableMouse(true)
+    menu:EnableMouseWheel(true)
+    menu:RegisterForDrag("LeftButton")
+    menu:SetScript("OnDragStart", menu.StartMoving)
+    menu:SetScript("OnDragStop", menu.StopMovingOrSizing)
+    tinsert(UISpecialFrames, "BestRouteMenu")
+    menu:Hide()
+
+    local title = menu:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 12, -10)
+    title:SetText("|cff33ccffBest Route|r")
+
+    local close = CreateFrame("Button", nil, menu, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", 2, 2)
+
+    -- add row
+    local lx = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    lx:SetPoint("TOPLEFT", 12, -44); lx:SetText("X")
+    menu.ebX = MakeEdit(menu, 44, "BestRouteEditX")
+    menu.ebX:SetPoint("LEFT", lx, "RIGHT", 8, 0)
+
+    local ly = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    ly:SetPoint("LEFT", menu.ebX, "RIGHT", 8, 0); ly:SetText("Y")
+    menu.ebY = MakeEdit(menu, 44, "BestRouteEditY")
+    menu.ebY:SetPoint("LEFT", ly, "RIGHT", 8, 0)
+
+    menu.ebName = MakeEdit(menu, 92, "BestRouteEditName")
+    menu.ebName:SetPoint("LEFT", menu.ebY, "RIGHT", 10, 0)
+
+    local add = MakeButton(menu, "Add", 40, 22)
+    add:SetPoint("LEFT", menu.ebName, "RIGHT", 6, 0)
+    add:SetScript("OnClick", DoAdd)
+    menu.ebX:SetScript("OnEnterPressed", DoAdd)
+    menu.ebY:SetScript("OnEnterPressed", DoAdd)
+    menu.ebName:SetScript("OnEnterPressed", DoAdd)
+
+    menu.zone = menu:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    menu.zone:SetPoint("TOPLEFT", 12, -66)
+
+    -- action buttons
+    local b1 = MakeButton(menu, "Here", 62)
+    b1:SetPoint("TOPLEFT", 10, -84)
+    b1:SetScript("OnClick", function()
+        local mapID, x, y = PlayerMapPos()
+        if not mapID then say("Can't read your position here.") return end
+        BR:Add(mapID, x, y)
+    end)
+    local b2 = MakeButton(menu, "Best route", 92)
+    b2:SetPoint("LEFT", b1, "RIGHT", 4, 0)
+    b2:SetScript("OnClick", function() BR:Optimize() end)
+    local b3 = MakeButton(menu, "Skip", 52)
+    b3:SetPoint("LEFT", b2, "RIGHT", 4, 0)
+    b3:SetScript("OnClick", function() BR:Skip() end)
+    local b4 = MakeButton(menu, "Clear", 56)
+    b4:SetPoint("LEFT", b3, "RIGHT", 4, 0)
+    b4:SetScript("OnClick", function() BR:Clear() end)
+
+    -- list rows
+    for i = 1, ROWS do
+        local r = CreateFrame("Button", nil, menu)
+        r:SetSize(280, ROW_H)
+        r:SetPoint("TOPLEFT", 10, -114 - (i - 1) * ROW_H)
+        r.bg = r:CreateTexture(nil, "BACKGROUND")
+        r.bg:SetAllPoints()
+        r.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.04 or 0.08)
+        r.hl = r:CreateTexture(nil, "HIGHLIGHT")
+        r.hl:SetAllPoints()
+        r.hl:SetColorTexture(0.2, 0.8, 1, 0.15)
+        r.text = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        r.text:SetPoint("LEFT", 6, 0)
+        r.text:SetWidth(170)
+        r.text:SetJustifyH("LEFT")
+        r.dist = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        r.dist:SetPoint("RIGHT", -26, 0)
+        r.del = CreateFrame("Button", nil, r, "UIPanelCloseButton")
+        r.del:SetSize(22, 22)
+        r.del:SetPoint("RIGHT", 0, 0)
+        r.del:SetScript("OnClick", function() BR:Remove(r.index) end)
+        r:SetScript("OnClick", function()
+            -- make this waypoint the next one
+            local w = tremove(db.waypoints, r.index)
+            if w then tinsert(db.waypoints, 1, w) end
+            BR:Refresh()
+        end)
+        r:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine("Click: go here next", 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        rows[i] = r
+    end
+
+    menu.more = menu:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    menu.more:SetPoint("TOPLEFT", 12, -114 - ROWS * ROW_H - 2)
+
+    menu:SetScript("OnMouseWheel", function(_, delta)
+        local maxOff = math.max(0, #db.waypoints - ROWS)
+        scrollOffset = math.min(maxOff, math.max(0, scrollOffset - delta))
+        RefreshMenu()
+    end)
+
+    -- options
+    menu.cAuto = MakeCheck(menu, "BestRouteCheckAuto", "Auto-advance",
+        function() return db.auto end, function(v) db.auto = v end)
+    menu.cAuto:SetPoint("BOTTOMLEFT", 8, 40)
+    menu.cLock = MakeCheck(menu, "BestRouteCheckLock", "Lock arrow",
+        function() return db.locked end, function(v) db.locked = v end)
+    menu.cLock:SetPoint("LEFT", menu.cAuto, "RIGHT", 90, 0)
+    menu.cHide = MakeCheck(menu, "BestRouteCheckHide", "Hide arrow",
+        function() return db.hidden end, function(v) db.hidden = v; BR:Refresh() end)
+    menu.cHide:SetPoint("BOTTOMLEFT", 8, 18)
+
+    local resetBtn = MakeButton(menu, "Reset arrow", 90, 20)
+    resetBtn:SetPoint("BOTTOMRIGHT", -10, 20)
+    resetBtn:SetScript("OnClick", function()
+        db.scale, db.point, db.relPoint, db.x, db.y = 1, "CENTER", "CENTER", 0, 180
+        ApplyFrameSettings()
+    end)
+
+    local hint = menu:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("BOTTOM", 0, 4)
+    hint:SetText("Tip: Ctrl+Right-click on the world map adds a point")
+
+    menu:SetScript("OnShow", function()
+        menu.cAuto.sync(); menu.cLock.sync(); menu.cHide.sync()
+        RefreshMenu()
+    end)
+
+    local acc = 0
+    menu:SetScript("OnUpdate", function(_, el)
+        acc = acc + el
+        if acc < 0.5 then return end
+        acc = 0
+        RefreshMenu()
+    end)
+end
+
+RefreshMenu = function()
+    if not menu or not menu:IsShown() or not db then return end
+    local mapID = CurrentMapID()
+    local info = mapID and C_Map.GetMapInfo(mapID)
+    menu.zone:SetText("Add to zone: " .. (info and info.name or "?") .. "  (coords 0-100)")
+
+    local inst, px, py = PlayerWorld()
+    local total = #db.waypoints
+    for i = 1, ROWS do
+        local idx = i + scrollOffset
+        local r, w = rows[i], db.waypoints[idx]
+        if w then
+            r.index = idx
+            r.text:SetText(idx .. ". " .. w.name)
+            if idx == 1 then r.text:SetTextColor(1, 0.82, 0) else r.text:SetTextColor(1, 1, 1) end
+            if inst and Resolve(w) and w.inst == inst then
+                r.dist:SetText(math.floor(Dist(px, py, w.wx, w.wy) + 0.5) .. " yd")
+            else
+                r.dist:SetText("-")
+            end
+            r:Show()
+        else
+            r:Hide()
+        end
+    end
+    if total > ROWS then
+        menu.more:SetText(string.format("Showing %d-%d of %d (mouse wheel to scroll)",
+            scrollOffset + 1, math.min(total, scrollOffset + ROWS), total))
+    elseif total == 0 then
+        menu.more:SetText("No waypoints yet. Type X / Y above and press Add.")
+    else
+        menu.more:SetText("")
+    end
+end
+
+function BR:ToggleMenu()
+    if not menu then BuildMenu() end
+    if menu:IsShown() then menu:Hide() else menu:Show() end
+end
+
+------------------------------------------------------------------------
+-- Minimap button
+------------------------------------------------------------------------
+
+local function BuildMinimapButton()
+    local mb = CreateFrame("Button", "BestRouteMinimapButton", Minimap)
+    mb:SetSize(31, 31)
+    mb:SetFrameStrata("MEDIUM")
+    mb:SetFrameLevel(8)
+    mb:RegisterForClicks("LeftButtonUp")
+    mb:RegisterForDrag("LeftButton")
+    local bg = mb:CreateTexture(nil, "BACKGROUND")
+    bg:SetSize(20, 20); bg:SetPoint("CENTER")
+    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    local icon = mb:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(17, 17); icon:SetPoint("CENTER")
+    icon:SetTexture("Interface\\AddOns\\BestRoute\\arrow")
+    icon:SetVertexColor(0.2, 0.8, 1)
+    local border = mb:CreateTexture(nil, "OVERLAY")
+    border:SetSize(53, 53); border:SetPoint("TOPLEFT")
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+
+    local function Place()
+        local a = math.rad(db.mmAngle or 225)
+        mb:ClearAllPoints()
+        mb:SetPoint("CENTER", Minimap, "CENTER", 80 * math.cos(a), 80 * math.sin(a))
+    end
+    Place()
+
+    mb:SetScript("OnClick", function() BR:ToggleMenu() end)
+    mb:SetScript("OnDragStart", function(self)
+        self:SetScript("OnUpdate", function()
+            local mx, my = Minimap:GetCenter()
+            local cx, cy = GetCursorPosition()
+            local sc = Minimap:GetEffectiveScale()
+            db.mmAngle = math.deg(atan2(cy / sc - my, cx / sc - mx))
+            Place()
+        end)
+    end)
+    mb:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+    mb:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("Best Route", 0.2, 0.8, 1)
+        GameTooltip:AddLine("Click: open menu", 1, 1, 1)
+        GameTooltip:AddLine("Drag: move button", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    mb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
 ------------------------------------------------------------------------
@@ -401,6 +696,7 @@ end
 
 local function Help()
     say("Which way is the best path? Commands (/br or /bestroute):")
+    print("  |cffffff00menu|r (or just /br)  - open the window")
     print("  |cffffff00add|r [zone] <x> <y> [name]  - add a waypoint")
     print("  |cffffff00here|r [name]  - add your current position")
     print("  |cffffff00optimize|r (or |cffffff00best|r)  - reorder waypoints into the shortest route")
@@ -420,7 +716,8 @@ SlashCmdList["BESTROUTE"] = function(msg)
     local cmd, rest = msg:match("^(%S+)%s*(.*)$")
     cmd = cmd and cmd:lower() or ""
 
-    if cmd == "" or cmd == "help" then Help()
+    if cmd == "" or cmd == "menu" then BR:ToggleMenu()
+    elseif cmd == "help" then Help()
     elseif cmd == "add" or cmd == "way" then AddFromText(rest)
     elseif cmd == "here" then
         local mapID, x, y = PlayerMapPos()
@@ -500,12 +797,13 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             return
         end
         pcall(HookWorldMap)
+        pcall(BuildMinimapButton)
         if WorldMapFrame and not WorldMapFrame.ScrollContainer then
             -- map may be created lazily; try again when it first shows
             hooksecurefunc("ToggleWorldMap", function() pcall(HookWorldMap) end)
         end
         BR:Refresh()
-        say("loaded. Type |cffffff00/br|r for help.")
+        say("loaded. Click the minimap button or type |cffffff00/br|r.")
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         BR:Refresh()
     end
