@@ -1,5 +1,5 @@
 --[[
-  Path Guide  -  travel planner for WoW Forever
+  Path Guide  -  travel planner for WoW Forever (Alliance and Horde): pick a destination and the addon
   Travel planner for WoW Forever (Alliance): pick a destination and the addon
   finds the fastest mix of walking, flying, boats and the Deeprun Tram,
   using only the flight points YOU have unlocked.
@@ -33,56 +33,85 @@ local FLY_SPEED     = 28    -- yards/second on a flight path
 local FLY_FACTOR    = 1.15
 local FLY_OVERHEAD  = 25    -- talk to master + take off + landing
 local FLY_FIXED     = 120   -- used when a node has no usable coordinates
+local ZEP_WAIT   = 150   -- average wait for a zeppelin
 local BOAT_WAIT     = 150   -- average wait for a boat
 local TRAM_WAIT     = 45
 local ISLAND_WALK   = 1200  -- island nodes can only be walked to within this range
 
 ------------------------------------------------------------------------
--- Static data (Alliance + neutral, WoW Forever). x,y = zone map coords 0-100.
+-- Static data (Alliance, Horde and neutral nodes, WoW Forever). x,y = zone map coords 0-100.
 -- Coordinates are approximate: they are only used to estimate times.
 ------------------------------------------------------------------------
 local NODE_LIST = {
     -- Eastern Kingdoms
-    { id="sw",  name="Stormwind",           zone="Stormwind City",          x=66.3, y=62.2, cont="EK", fp=true },
-    { id="swh", name="Stormwind Harbor",    zone="Stormwind City",          x=22.0, y=22.0, cont="EK", dock=true },
-    { id="swt", name="Deeprun Tram (Stormwind)", zone="Stormwind City",     x=69.0, y=30.0, cont="EK", dock=true },
-    { id="if",  name="Ironforge",           zone="Ironforge",               x=55.5, y=47.8, cont="EK", fp=true },
-    { id="ift", name="Deeprun Tram (Ironforge)", zone="Ironforge",          x=75.0, y=52.0, cont="EK", dock=true },
-    { id="mh",  name="Menethil Harbor",     zone="Wetlands",                x=9.5,  y=59.7, cont="EK", fp=true },
-    { id="ss",  name="Southshore",          zone="Hillsbrad Foothills",     x=49.4, y=52.2, cont="EK", fp=true },
-    { id="ap",  name="Aerie Peak",          zone="The Hinterlands",         x=11.1, y=46.1, cont="EK", fp=true },
-    { id="th",  name="Thelsamar",           zone="Loch Modan",              x=33.9, y=50.9, cont="EK", fp=true },
-    { id="dk",  name="Darkshire",           zone="Duskwood",                x=77.5, y=44.3, cont="EK", fp=true },
-    { id="sh",  name="Sentinel Hill",       zone="Westfall",                x=56.5, y=52.6, cont="EK", fp=true },
-    { id="lk",  name="Lakeshire",           zone="Redridge Mountains",      x=30.6, y=59.4, cont="EK", fp=true },
-    { id="cw",  name="Chillwind Camp",      zone="Western Plaguelands",     x=43.0, y=85.1, cont="EK", fp=true },
+    { id="sw", f="A",  name="Stormwind",           zone="Stormwind City",          x=66.3, y=62.2, cont="EK", fp=true },
+    { id="swh", f="A", name="Stormwind Harbor",    zone="Stormwind City",          x=22.0, y=22.0, cont="EK", dock=true },
+    { id="swt", f="A", name="Deeprun Tram (Stormwind)", zone="Stormwind City",     x=69.0, y=30.0, cont="EK", dock=true },
+    { id="if", f="A",  name="Ironforge",           zone="Ironforge",               x=55.5, y=47.8, cont="EK", fp=true },
+    { id="ift", f="A", name="Deeprun Tram (Ironforge)", zone="Ironforge",          x=75.0, y=52.0, cont="EK", dock=true },
+    { id="mh", f="A",  name="Menethil Harbor",     zone="Wetlands",                x=9.5,  y=59.7, cont="EK", fp=true },
+    { id="ss", f="A",  name="Southshore",          zone="Hillsbrad Foothills",     x=49.4, y=52.2, cont="EK", fp=true },
+    { id="ap", f="A",  name="Aerie Peak",          zone="The Hinterlands",         x=11.1, y=46.1, cont="EK", fp=true },
+    { id="th", f="A",  name="Thelsamar",           zone="Loch Modan",              x=33.9, y=50.9, cont="EK", fp=true },
+    { id="dk", f="A",  name="Darkshire",           zone="Duskwood",                x=77.5, y=44.3, cont="EK", fp=true },
+    { id="sh", f="A",  name="Sentinel Hill",       zone="Westfall",                x=56.5, y=52.6, cont="EK", fp=true },
+    { id="lk", f="A",  name="Lakeshire",           zone="Redridge Mountains",      x=30.6, y=59.4, cont="EK", fp=true },
+    { id="cw", f="A",  name="Chillwind Camp",      zone="Western Plaguelands",     x=43.0, y=85.1, cont="EK", fp=true },
     { id="lh",  name="Light's Hope Chapel", zone="Eastern Plaguelands",     x=80.7, y=57.9, cont="EK", fp=true },
-    { id="rp",  name="Refuge Pointe",       zone="Arathi Highlands",        x=45.8, y=46.1, cont="EK", fp=true },
-    { id="mv",  name="Morgan's Vigil",      zone="Burning Steppes",         x=84.1, y=68.3, cont="EK", fp=true },
+    { id="rp", f="A",  name="Refuge Pointe",       zone="Arathi Highlands",        x=45.8, y=46.1, cont="EK", fp=true },
+    { id="mv", f="A",  name="Morgan's Vigil",      zone="Burning Steppes",         x=84.1, y=68.3, cont="EK", fp=true },
     { id="tp",  name="Thorium Point",       zone="Searing Gorge",           x=37.9, y=30.6, cont="EK", fp=true },
     { id="bb",  name="Booty Bay",           zone="Stranglethorn Vale",      zone2="Cape of Stranglethorn", x=27.5, y=77.8, x2=40.5, y2=73.5, cont="EK", fp=true },
-    { id="ng",  name="Nethergarde Keep",    zone="Blasted Lands",           x=65.5, y=24.3, cont="EK", fp=true },
-    { id="fk",  name="Farholde Keep",       zone="Riverglades",             nocoords=true, cont="EK", fp=true },
+    { id="ng", f="A",  name="Nethergarde Keep",    zone="Blasted Lands",           x=65.5, y=24.3, cont="EK", fp=true },
+    { id="fk", f="A",  name="Farholde Keep",       zone="Riverglades",             nocoords=true, cont="EK", fp=true },
     -- Kalimdor
-    { id="ab",  name="Auberdine",           zone="Darkshore",               x=36.3, y=44.4, cont="KAL", fp=true },
-    { id="ru",  name="Rut'theran Village",  zone="Teldrassil",              x=58.4, y=94.0, cont="KAL", fp=true, isl="teldrassil" },
-    { id="as",  name="Astranaar",           zone="Ashenvale",               x=34.4, y=48.0, cont="KAL", fp=true },
-    { id="st",  name="Stonetalon Peak",     zone="Stonetalon Mountains",    x=36.4, y=7.2,  cont="KAL", fp=true },
-    { id="nj",  name="Nijel's Point",       zone="Desolace",                x=64.8, y=10.2, cont="KAL", fp=true },
-    { id="fm",  name="Feathermoon Stronghold", zone="Feralas",              x=30.2, y=43.2, cont="KAL", fp=true, isl="feathermoon" },
-    { id="ta",  name="Thalanaar",           zone="Thousand Needles",        x=89.5, y=46.1, cont="KAL", fp=true },
-    { id="tm",  name="Theramore",           zone="Dustwallow Marsh",        x=67.5, y=51.3, cont="KAL", fp=true, isl="theramore" },
+    { id="ab", f="A",  name="Auberdine",           zone="Darkshore",               x=36.3, y=44.4, cont="KAL", fp=true },
+    { id="ru", f="A",  name="Rut'theran Village",  zone="Teldrassil",              x=58.4, y=94.0, cont="KAL", fp=true, isl="teldrassil" },
+    { id="as", f="A",  name="Astranaar",           zone="Ashenvale",               x=34.4, y=48.0, cont="KAL", fp=true },
+    { id="st", f="A",  name="Stonetalon Peak",     zone="Stonetalon Mountains",    x=36.4, y=7.2,  cont="KAL", fp=true },
+    { id="nj", f="A",  name="Nijel's Point",       zone="Desolace",                x=64.8, y=10.2, cont="KAL", fp=true },
+    { id="fm", f="A",  name="Feathermoon Stronghold", zone="Feralas",              x=30.2, y=43.2, cont="KAL", fp=true, isl="feathermoon" },
+    { id="ta", f="A",  name="Thalanaar",           zone="Thousand Needles",        x=89.5, y=46.1, cont="KAL", fp=true },
+    { id="tm", f="A",  name="Theramore",           zone="Dustwallow Marsh",        x=67.5, y=51.3, cont="KAL", fp=true, isl="theramore" },
     { id="gz",  name="Gadgetzan",           zone="Tanaris",                 x=51.0, y=29.3, cont="KAL", fp=true },
     { id="mr",  name="Marshal's Refuge",    zone="Un'Goro Crater",          x=45.2, y=5.8,  cont="KAL", fp=true },
     { id="ch",  name="Cenarion Hold",       zone="Silithus",                x=48.8, y=36.5, cont="KAL", fp=true },
-    { id="tg",  name="Talonbranch Glade",   zone="Felwood",                 x=62.5, y=24.2, cont="KAL", fp=true },
-    { id="tl",  name="Talrendis Point",     zone="Azshara",                 x=11.9, y=77.6, cont="KAL", fp=true },
+    { id="tg", f="A",  name="Talonbranch Glade",   zone="Felwood",                 x=62.5, y=24.2, cont="KAL", fp=true },
+    { id="tl", f="A",  name="Talrendis Point",     zone="Azshara",                 x=11.9, y=77.6, cont="KAL", fp=true },
     { id="mg",  name="Moonglade",           zone="Moonglade",               x=48.1, y=67.4, cont="KAL", fp=true },
     { id="nh",  name="Nighthaven",          zone="Moonglade",               x=52.0, y=40.0, cont="KAL", fp=true },
     { id="ev",  name="Everlook",            zone="Winterspring",            x=62.3, y=36.6, cont="KAL", fp=true },
     { id="rt",  name="Ratchet",             zone="The Barrens",             x=63.1, y=37.2, cont="KAL", fp=true },
     { id="tf",  name="Tainted Foothills",   zone="Mount Hyjal",             nocoords=true, cont="KAL", fp=true },
     { id="se",  name="Summit of Eternity",  zone="Mount Hyjal",             nocoords=true, cont="KAL", fp=true },
+    -- Horde (Eastern Kingdoms)
+    { id="ug",  f="H", name="Undercity",           zone="Undercity",               x=63.3, y=48.6, cont="EK", fp=true },
+    { id="ugz", f="H", name="Undercity Zeppelin Tower", zone="Tirisfal Glades",    x=60.4, y=58.7, cont="EK", dock=true },
+    { id="tmil",f="H", name="Tarren Mill",         zone="Hillsbrad Foothills",     zone2="Alterac Mountains", x=60.1, y=18.6, cont="EK", fp=true },
+    { id="hf",  f="H", name="Hammerfall",          zone="Arathi Highlands",        x=73.8, y=32.7, cont="EK", fp=true },
+    { id="kg",  f="H", name="Kargath",             zone="Badlands",                x=3.9,  y=44.8, cont="EK", fp=true },
+    { id="fc",  f="H", name="Flame Crest",         zone="Burning Steppes",         x=65.2, y=24.2, cont="EK", fp=true },
+    { id="rm",  f="H", name="Rog'mar",             zone="Riverglades",             nocoords=true, cont="EK", fp=true },
+    { id="sep", f="H", name="The Sepulcher",       zone="Silverpine Forest",       x=45.5, y=42.6, cont="EK", fp=true },
+    { id="sn",  f="H", name="Stonard",             zone="Swamp of Sorrows",        x=45.1, y=57.2, cont="EK", fp=true },
+    { id="rv",  f="H", name="Revantusk Village",   zone="The Hinterlands",         x=78.1, y=81.1, cont="EK", fp=true },
+    { id="gg",  f="H", name="Grom'gol",            zone="Stranglethorn Vale",      x=32.3, y=29.3, cont="EK", fp=true },
+    { id="ggz", f="H", name="Grom'gol Zeppelin Tower", zone="Stranglethorn Vale",  x=31.5, y=28.9, cont="EK", dock=true },
+    -- Horde (Kalimdor)
+    { id="og",  f="H", name="Orgrimmar",           zone="Orgrimmar",               x=45.1, y=63.9, cont="KAL", fp=true },
+    { id="ogz", f="H", name="Orgrimmar Zeppelin Tower", zone="Durotar",            x=50.9, y=13.8, cont="KAL", dock=true },
+    { id="tb",  f="H", name="Thunder Bluff",       zone="Thunder Bluff",           x=47.0, y=49.8, cont="KAL", fp=true },
+    { id="spt", f="H", name="Splintertree Post",   zone="Ashenvale",               x=73.2, y=61.0, cont="KAL", fp=true },
+    { id="zg",  f="H", name="Zoram'gar Outpost",   zone="Ashenvale",               x=12.2, y=33.7, cont="KAL", fp=true },
+    { id="vm",  f="H", name="Valormok",            zone="Azshara",                 x=22.1, y=52.0, cont="KAL", fp=true },
+    { id="sp",  f="H", name="Shadowprey Village",  zone="Desolace",                x=24.2, y=68.2, cont="KAL", fp=true },
+    { id="bw",  f="H", name="Brackenwall Village", zone="Dustwallow Marsh",        x=35.6, y=56.4, cont="KAL", fp=true },
+    { id="bv",  f="H", name="Bloodvenom Post",     zone="Felwood",                 x=34.4, y=53.9, cont="KAL", fp=true },
+    { id="cm",  f="H", name="Camp Mojache",        zone="Feralas",                 x=75.4, y=44.4, cont="KAL", fp=true },
+    { id="sr",  f="H", name="Sun Rock Retreat",    zone="Stonetalon Mountains",    x=45.2, y=59.5, cont="KAL", fp=true },
+    { id="ct",  f="H", name="Camp Taurajo",        zone="The Barrens",             x=44.4, y=59.1, cont="KAL", fp=true },
+    { id="cr",  f="H", name="Crossroads",          zone="The Barrens",             x=51.5, y=30.4, cont="KAL", fp=true },
+    { id="fw",  f="H", name="Freewind Post",       zone="Thousand Needles",        x=45.1, y=49.1, cont="KAL", fp=true },
 }
 
 local NODES = {}
@@ -100,34 +129,18 @@ local LABEL = {
     fm = "Feralas", ta = "Thousand Needles", tm = "Dustwallow Marsh", gz = "Tanaris", mr = "Un'Goro Crater",
     ch = "Silithus", tg = "Felwood", tl = "Azshara", mg = "Moonglade", nh = "Moonglade", ev = "Winterspring",
     rt = "The Barrens", tf = "Mount Hyjal", se = "Mount Hyjal",
+    ug = "Undercity", ugz = "Undercity Zeppelin", tmil = "Hillsbrad Foothills", hf = "Arathi Highlands",
+    kg = "Badlands", fc = "Burning Steppes", rm = "Riverglades", sep = "Silverpine Forest",
+    sn = "Swamp of Sorrows", rv = "The Hinterlands", gg = "Stranglethorn Vale", ggz = "Grom'gol Zeppelin",
+    og = "Orgrimmar", ogz = "Orgrimmar Zeppelin", tb = "Thunder Bluff", spt = "Ashenvale", zg = "Ashenvale",
+    vm = "Azshara", sp = "Desolace", bw = "Dustwallow Marsh", bv = "Felwood", cm = "Feralas",
+    sr = "Stonetalon Mountains", ct = "The Barrens", cr = "The Barrens", fw = "Thousand Needles",
 }
-for id, n in pairs(NODES) do n.label = LABEL[id] or n.name end
+local SHORT = { ugz = "Undercity", ggz = "Grom'gol", ogz = "Orgrimmar" }
+for id, n in pairs(NODES) do n.label = LABEL[id] or n.name; n.short = SHORT[id] end
 
--- Destination groups: one entry per zone (a zone with 2 flight points is one entry).
-local DEST = {}
-do
-    local byLabel = {}
-    for _, n in ipairs(NODE_LIST) do
-        if n.fp then
-            local g = byLabel[n.label]
-            if not g then
-                g = { label = n.label, nodes = {}, cont = n.cont, zone = n.zone, villages = {} }
-                byLabel[n.label] = g
-                tinsert(DEST, g)
-            end
-            tinsert(g.nodes, n)
-            if n.name ~= n.label then tinsert(g.villages, n.name) end
-        end
-    end
-    for _, g in ipairs(DEST) do g.village = table.concat(g.villages, " / ") end
-    table.sort(DEST, function(a, b)
-        if a.cont ~= b.cont then return a.cont < b.cont end
-        return a.label < b.label
-    end)
-end
-
--- Direct flight connections (from the WoW Forever flight master tables).
-local FLIGHT_SRC = {
+-- Direct flight connections (from the WoW Forever flight master tables), per faction.
+local FLIGHT_A = {
     rp = "ap if mh ss th",      ng = "dk mv sw",          mv = "fk lk ng sw tp",
     ["if"] = "ap cw lh mh rp ss sw th tp",                dk = "bb lk ng sh sw",
     lh = "ap cw if",           ss = "ap cw if mh rp",     th = "fk if mh rp",
@@ -142,35 +155,99 @@ local FLIGHT_SRC = {
     ch = "fm gz mr",           ev = "mg tf tg tl",        rt = "tl tm",
     mr = "ch gz",              se = "tf",                 tf = "ev se",
 }
-local FLY = {}
-for a, list in pairs(FLIGHT_SRC) do
-    for b in list:gmatch("%S+") do
-        FLY[a] = FLY[a] or {}; FLY[b] = FLY[b] or {}
-        FLY[a][b] = true; FLY[b][a] = true
+local FLIGHT_H = {
+    tmil = "hf rv sep ug",     hf = "kg rv rm tmil ug",   kg = "bb fc gg hf rm sn tp ug",
+    fc = "kg rm sn tp",        lh = "rv ug",              rm = "fc hf kg sn",
+    tp = "fc kg",              sep = "tmil ug",           bb = "gg kg sn",
+    gg = "bb kg sn",           sn = "bb fc gg kg rm",     rv = "hf lh tmil ug",
+    ug = "hf kg lh rv tmil sep",
+    spt = "cr og vm zg",       zg = "cr spt",             vm = "bv cr ev og spt tb",
+    sp = "cm sr tb",           og = "bv bw cr ev gz spt tb vm", bw = "cr gz og tb",
+    bv = "cr ev mg og vm",     cm = "ch cr fw gz sp tb",  mg = "bv ev",
+    nh = "tb",                 tb = "bw cm ct cr fw gz og sp sr vm", ch = "cm gz mr",
+    sr = "cr sp tb",           gz = "bw cm ch cr fw mr og tb", ct = "cr fw tb",
+    cr = "bv bw cm ct fw gz og rt spt sr tb vm zg",       fw = "cm ct cr gz tb",
+    ev = "bv mg og tf vm",     rt = "cr",                 mr = "ch gz",
+    se = "tf",                 tf = "ev se",
+}
+
+-- Boats, zeppelins and tram: { from, to, ride seconds, kind, wait seconds, label, faction (nil = both) }
+local TRANSPORT = {
+    { "swh", "ab", 200, "boat", BOAT_WAIT, "Boat", "A" },
+    { "ab",  "swh", 200, "boat", BOAT_WAIT, "Boat", "A" },
+    { "ab",  "mh", 200, "boat", BOAT_WAIT, "Boat (loop)", "A" },
+    { "mh",  "ss", 120, "boat", BOAT_WAIT, "Boat (loop)", "A" },
+    { "ss",  "ab", 240, "boat", BOAT_WAIT, "Boat (loop)", "A" },
+    { "mh",  "tm", 180, "boat", BOAT_WAIT, "Boat", "A" },
+    { "tm",  "mh", 180, "boat", BOAT_WAIT, "Boat", "A" },
+    { "ru",  "ab", 120, "boat", BOAT_WAIT, "Boat", "A" },
+    { "ab",  "ru", 120, "boat", BOAT_WAIT, "Boat", "A" },
+    { "bb",  "rt", 150, "boat", BOAT_WAIT, "Boat" },
+    { "rt",  "bb", 150, "boat", BOAT_WAIT, "Boat" },
+    { "swt", "ift", 90, "tram", TRAM_WAIT, "Deeprun Tram", "A" },
+    { "ift", "swt", 90, "tram", TRAM_WAIT, "Deeprun Tram", "A" },
+    { "ogz", "ugz", 240, "zep", ZEP_WAIT, "Zeppelin", "H" },
+    { "ugz", "ogz", 240, "zep", ZEP_WAIT, "Zeppelin", "H" },
+    { "ugz", "ggz", 240, "zep", ZEP_WAIT, "Zeppelin", "H" },
+    { "ggz", "ugz", 240, "zep", ZEP_WAIT, "Zeppelin", "H" },
+    { "ogz", "ggz", 300, "zep", ZEP_WAIT, "Zeppelin", "H" },
+    { "ggz", "ogz", 300, "zep", ZEP_WAIT, "Zeppelin", "H" },
+}
+
+-- Faction-dependent data. Rebuilt in place by SetFaction so every reference stays valid.
+local FACTION = "A"
+local ACTIVE = {}      -- nodes the current faction can use
+local DEST = {}        -- destination groups (one per zone)
+local FLY = {}         -- flight adjacency
+local TRANS_FROM = {}  -- boats / zeppelins / tram by origin
+
+local function wipe(t) for k in pairs(t) do t[k] = nil end end
+
+local function SetFaction(code)
+    FACTION = (code == "H") and "H" or "A"
+    wipe(ACTIVE); wipe(DEST); wipe(FLY); wipe(TRANS_FROM)
+    local byLabel = {}
+    for _, n in ipairs(NODE_LIST) do
+        if not n.f or n.f == FACTION then
+            tinsert(ACTIVE, n)
+            if n.fp then
+                local g = byLabel[n.label]
+                if not g then
+                    g = { label = n.label, nodes = {}, cont = n.cont, zone = n.zone, villages = {} }
+                    byLabel[n.label] = g
+                    tinsert(DEST, g)
+                end
+                tinsert(g.nodes, n)
+                if n.name ~= n.label then tinsert(g.villages, n.name) end
+            end
+        end
+    end
+    for _, g in ipairs(DEST) do g.village = table.concat(g.villages, " / ") end
+    table.sort(DEST, function(a, b)
+        if a.cont ~= b.cont then return a.cont < b.cont end
+        return a.label < b.label
+    end)
+    local src = (FACTION == "H") and FLIGHT_H or FLIGHT_A
+    for a, list in pairs(src) do
+        for b in list:gmatch("%S+") do
+            FLY[a] = FLY[a] or {}; FLY[b] = FLY[b] or {}
+            FLY[a][b] = true; FLY[b][a] = true
+        end
+    end
+    for _, t in ipairs(TRANSPORT) do
+        if not t[7] or t[7] == FACTION then
+            TRANS_FROM[t[1]] = TRANS_FROM[t[1]] or {}
+            tinsert(TRANS_FROM[t[1]], t)
+        end
     end
 end
 
--- Boats and tram: { from, to, ride seconds, kind, wait seconds, label }
-local TRANSPORT = {
-    { "swh", "ab", 200, "boat", BOAT_WAIT, "Boat" },
-    { "ab",  "swh", 200, "boat", BOAT_WAIT, "Boat" },
-    { "ab",  "mh", 200, "boat", BOAT_WAIT, "Boat (loop)" },
-    { "mh",  "ss", 120, "boat", BOAT_WAIT, "Boat (loop)" },
-    { "ss",  "ab", 240, "boat", BOAT_WAIT, "Boat (loop)" },
-    { "mh",  "tm", 180, "boat", BOAT_WAIT, "Boat" },
-    { "tm",  "mh", 180, "boat", BOAT_WAIT, "Boat" },
-    { "ru",  "ab", 120, "boat", BOAT_WAIT, "Boat" },
-    { "ab",  "ru", 120, "boat", BOAT_WAIT, "Boat" },
-    { "bb",  "rt", 150, "boat", BOAT_WAIT, "Boat" },
-    { "rt",  "bb", 150, "boat", BOAT_WAIT, "Boat" },
-    { "swt", "ift", 90, "tram", TRAM_WAIT, "Deeprun Tram" },
-    { "ift", "swt", 90, "tram", TRAM_WAIT, "Deeprun Tram" },
-}
-local TRANS_FROM = {}
-for _, t in ipairs(TRANSPORT) do
-    TRANS_FROM[t[1]] = TRANS_FROM[t[1]] or {}
-    tinsert(TRANS_FROM[t[1]], t)
+local function DetectFaction()
+    local f = UnitFactionGroup and UnitFactionGroup("player")
+    if f == "Horde" then return "H" end
+    return "A"
 end
+SetFaction(DetectFaction())
 
 -- Taxi map names -> node ids ("Stormwind, Elwynn Forest" -> "stormwind")
 local function Norm(s)
@@ -187,6 +264,7 @@ local EXTRA_ALIAS = {
     ["theramore isle"] = "tm", ["feathermoon"] = "fm", ["feathermoon stronghold"] = "fm",
     ["thal'darah overlook"] = "st", ["stonetalon peak"] = "st", ["south of lake elune'ara"] = "mg",
     ["stormwind city"] = "sw", ["trade district"] = "sw", ["the great forge"] = "if",
+    ["rut'theran"] = "ru", ["grom'gol base camp"] = "gg", ["tarren mill"] = "tmil", ["the sepulcher"] = "sep",
     ["rut'theran"] = "ru", ["marshal's refuge"] = "mr", ["marshals refuge"] = "mr",
 }
 for k, v in pairs(EXTRA_ALIAS) do ALIAS[k] = v end
@@ -317,7 +395,7 @@ end
 
 local function KnownCount()
     local c = 0
-    for _, n in ipairs(NODE_LIST) do if n.fp and charDB.known[n.id] then c = c + 1 end end
+    for _, n in ipairs(ACTIVE) do if n.fp and charDB.known[n.id] then c = c + 1 end end
     return c
 end
 
@@ -370,7 +448,7 @@ local function Plan(destId, known, startW, banned)
 
         -- walking
         if uw then
-            for _, v in ipairs(NODE_LIST) do
+            for _, v in ipairs(ACTIVE) do
                 if v.id ~= u and not done[v.id] then
                     local vw = NodeWorld(v)
                     if vw and vw.inst == uw.inst then
@@ -421,7 +499,7 @@ end
 
 local function AllKnown()
     local k = {}
-    for _, n in ipairs(NODE_LIST) do if n.fp then k[n.id] = true end end
+    for _, n in ipairs(ACTIVE) do if n.fp then k[n.id] = true end end
     return k
 end
 
@@ -440,12 +518,16 @@ local function Place(id)
     return n.label
 end
 
-local KIND_TAG = { walk = "WALK", fly = "FLY", boat = "BOAT", tram = "TRAM" }
+local KIND_TAG = { walk = "WALK", fly = "FLY", boat = "BOAT", tram = "TRAM", zep = "ZEP" }
 
 local function StepText(s)
     if s.kind == "walk" then return "Walk to " .. Place(s.b)
-    elseif s.kind == "fly" then return "Fly: " .. Lbl(s.a) .. " > " .. Lbl(s.b)
+    elseif s.kind == "fly" then
+        local a, b = Lbl(s.a), Lbl(s.b)
+        if a == b then a, b = NODES[s.a].name, NODES[s.b].name end   -- same zone: show the villages
+        return "Fly: " .. a .. " > " .. b
     elseif s.kind == "boat" then return "Boat: " .. Lbl(s.a) .. " > " .. Lbl(s.b)
+    elseif s.kind == "zep" then return "Zeppelin: " .. (NODES[s.a].short or Lbl(s.a)) .. " > " .. (NODES[s.b].short or Lbl(s.b))
     else
         local from, to = "Stormwind", "Ironforge"
         if s.a == "ift" then from, to = "Ironforge", "Stormwind" end
@@ -454,10 +536,10 @@ local function StepText(s)
 end
 
 -- Short text for the compact tracker: "Fly to Dustwallow Marsh".
-local KIND_VERB = { walk = "Walk", fly = "Fly", boat = "Boat", tram = "Tram" }
+local KIND_VERB = { walk = "Walk", fly = "Fly", boat = "Boat", tram = "Tram", zep = "Zeppelin" }
 local function ShortDest(s)
     if s.kind == "tram" then return (s.b == "ift") and "Ironforge" or "Stormwind" end
-    return Lbl(s.b)
+    return NODES[s.b].short or Lbl(s.b)
 end
 local function ShortText(s)
     return KIND_VERB[s.kind] .. " to " .. ShortDest(s)
@@ -659,7 +741,7 @@ local function CheckProgress()
     local radius
     if st.kind == "walk" then radius = bn.dock and 120 or 50
     elseif st.kind == "fly" then radius = 60
-    elseif st.kind == "boat" then radius = 150
+    elseif st.kind == "boat" or st.kind == "zep" then radius = 150
     else radius = 100 end
     if Dist(px, py, bw.x, bw.y) <= radius then Advance() end
 end
@@ -686,7 +768,7 @@ local C = {
     purple = { 0.486, 0.227, 0.929 },
     blue   = { 0.400, 0.600, 1.000 },
 }
-local KIND_COLOR = { walk = C.green, fly = C.blue, boat = C.gold, tram = C.purple }
+local KIND_COLOR = { walk = C.green, fly = C.blue, boat = C.gold, tram = C.purple, zep = C.purple }
 
 local function PixelSize(f)
     local h
@@ -1287,7 +1369,7 @@ local function FindDest(text)
 end
 
 local function Help()
-    say("Pick a destination and I find the fastest way (walk / fly / boat / tram). Commands (/pg):")
+    say("Pick a destination and I find the fastest way (walk / fly / boat / zeppelin / tram). Commands (/pg):")
     print("  |cffffff00/pg|r  - open the window")
     print("  |cffffff00/pg to|r <zone>  - plan a route, e.g. /pg to winterspring")
     print("  |cffffff00/pg stop|r, |cffffff00/pg replan|r, |cffffff00/pg skip|r, |cffffff00/pg alt|r / |cffffff00/pg best|r, |cffffff00/pg route|r (print the steps)")
@@ -1330,7 +1412,7 @@ SlashCmdList["PATHGUIDE"] = function(msg)
         if route.tip then print("  " .. route.tip) end
     elseif cmd == "known" then
         local out = {}
-        for _, n in ipairs(NODE_LIST) do if n.fp and charDB.known[n.id] then tinsert(out, n.label .. " (" .. n.name .. ")") end end
+        for _, n in ipairs(ACTIVE) do if n.fp and charDB.known[n.id] then tinsert(out, n.label .. " (" .. n.name .. ")") end end
         say(#out == 0 and "No flight points learned yet." or ("Unlocked: " .. table.concat(out, ", ")))
     elseif cmd == "learn" or cmd == "unlearn" then
         local g = FindDest(rest)
@@ -1339,7 +1421,7 @@ SlashCmdList["PATHGUIDE"] = function(msg)
         say(g.label .. (cmd == "learn" and " marked as unlocked." or " marked as locked."))
         RefreshUI()
     elseif cmd == "knowall" then
-        for _, n in ipairs(NODE_LIST) do if n.fp then charDB.known[n.id] = true end end
+        for _, n in ipairs(ACTIVE) do if n.fp then charDB.known[n.id] = true end end
         say("All flight points marked as unlocked.")
         RefreshUI()
     elseif cmd == "speed" then
@@ -1360,7 +1442,7 @@ SlashCmdList["PATHGUIDE"] = function(msg)
         for i = 1, n do print(string.format("  %d: %s [%s]", i, tostring(TaxiNodeName(i)), tostring(TaxiNodeGetType(i)))) end
     elseif cmd == "debug" then
         local bad = {}
-        for _, n in ipairs(NODE_LIST) do
+        for _, n in ipairs(ACTIVE) do
             if not n.nocoords and not NodeWorld(n) then tinsert(bad, n.name .. " (" .. n.zone .. ")") end
         end
         say(#bad == 0 and "All nodes resolved to world coordinates." or ("No coordinates for: " .. table.concat(bad, "; ")))
@@ -1396,12 +1478,14 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             if db[k] == nil then db[k] = (type(v) == "table") and {} or v end
         end
         db.waypoints, db.scale, db.arrive = nil, nil, nil -- old versions
+        SetFaction(DetectFaction())
         if type(db.route) == "table" and not db.route.dest then db.route = nil end
     elseif event == "PLAYER_LOGIN" then
         if not HasMapAPI() then
             say("Warning: this client lacks the C_Map API; Path Guide can't work.")
             return
         end
+        SetFaction(DetectFaction())
         local key = CharKey()
         db.chars[key] = db.chars[key] or {}
         charDB = db.chars[key]

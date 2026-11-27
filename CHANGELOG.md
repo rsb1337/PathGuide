@@ -1,0 +1,17 @@
+# Changelog
+
+## 0.1.7
+- Horde support: faction detected automatically (Horde flight network, Orgrimmar / Undercity / Grom'gol zeppelins, Horde destination list).
+- Flights inside one zone show the villages ("Booty Bay > Grom'gol").
+
+## 0.1.6
+- Renamed from Best Route to Path Guide (commands `/pg`, `/pathguide`, `/route`). Saved data starts fresh.
+
+## 0.1.5
+- Compact tracker shows short text: "Fly to X", "Boat to Y".
+
+## 0.1.4
+- Best route / Alternative route toggle; footer buttons re-laid out.
+
+## 0.1.3 and earlier (as Best Route)
+- Zone labels, merged flights, Watchdog-style UI, learned flight points, planner over the Forever flight network.
