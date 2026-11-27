@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: Best Route
+## Notes: Which way is the best path? Direction arrow + optimized waypoint route.
+## Author: rsb
+## Version: 1.0.0
+## SavedVariables: BestRouteDB
+BestRoute.lua
