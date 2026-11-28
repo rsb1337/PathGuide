@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.17
+- Compact tracker: removed the hover tooltip.
+- Compact tracker: the route selector list no longer closes by itself, so you can pick Best, Alternative or Hearthstone.
+
 ## 0.1.16
 - Compact tracker: new route selector next to the title. Click it to switch between Best, Alternative and Hearthstone, each with its time.
 - Compact tracker: removed the close button and the skip step / shift shortcuts. Right-click now just closes the window.

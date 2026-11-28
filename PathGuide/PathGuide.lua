@@ -1211,15 +1211,6 @@ local function BuildTracker()
             BR:ToggleMenu()
         end
     end)
-    tracker:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("Path Guide", 0.98, 0.75, 0.14)
-        GameTooltip:AddLine("Drag: move", 1, 1, 1)
-        GameTooltip:AddLine("Right-click: close", 1, 1, 1)
-        GameTooltip:AddLine("Ctrl+Click: open the window", 1, 1, 1)
-        GameTooltip:Show()
-    end)
-    tracker:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     tracker.title = FS(tracker, 11, C.dim, "LEFT")
     tracker.title:SetPoint("TOPLEFT", 12, -7)
@@ -1287,7 +1278,7 @@ end
 
 local function RefreshTracker()
     if not route or db.hidden then
-        if tracker then tracker:Hide() end
+        if tracker then tracker.pop:Hide(); tracker:Hide() end
         return
     end
     if not tracker then BuildTracker() end
@@ -1306,7 +1297,6 @@ local function RefreshTracker()
             local c = oi and (i == sel and C.gold or C.text) or C.mute
             it.text:SetTextColor(c[1], c[2], c[3])
         end
-        tracker.pop:Hide()
     end
     local n = math.min(#route.steps, TR_ROWS)
     for i = 1, TR_ROWS do
